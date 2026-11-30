@@ -51,7 +51,7 @@ internal static class Studio
 internal sealed class MeterCard : Button
 {
     readonly int index;
-    internal Meter Data { get; private set; } = new("—", "확인 중", "로컬 사용 기록을 확인하고 있습니다.");
+    internal Meter Data { get; private set; } = new("—", "확인 중", "계정의 사용 한도를 확인하고 있습니다.");
     public MeterCard(int index)
     {
         this.index=index; FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0; BackColor=Studio.Ground; Cursor=Cursors.Hand; DoubleBuffered=true; UpdateData(Data);
@@ -65,6 +65,7 @@ internal sealed class MeterCard : Button
     {
         using var label=new Font("맑은 고딕",15,FontStyle.Bold,GraphicsUnit.Pixel);
         using var note=new Font("맑은 고딕",12,GraphicsUnit.Pixel);
+        using var number=new Font("Segoe UI Semibold",18,GraphicsUnit.Pixel);
         using var ink=new SolidBrush(Studio.Ink);
         using var muted=new SolidBrush(Studio.Muted);
         var tint=Studio.Accents[index];
@@ -78,8 +79,9 @@ internal sealed class MeterCard : Button
         }
         void Row(string name,string value,double? percent,string detail)
         {
-            Line(name,label,ink,258,y,out var lh);
-            if(paint)Studio.Type(g,value,278,y,132,Math.Max(lh,27),18,tint,"Segoe UI Semibold",right:true);
+            int valueWidth=Math.Clamp((int)Math.Ceiling(g.MeasureString(value,number).Width)+4,40,132);
+            Line(name,label,ink,393-valueWidth-8,y,out var lh);
+            if(paint)Studio.Type(g,value,410-valueWidth,y,valueWidth,Math.Max(lh,27),18,tint,"Segoe UI Semibold",right:true);
             y+=Math.Max(lh,27);
             if(!string.IsNullOrWhiteSpace(detail)){Line(detail,note,muted,393,y,out var nh);y+=nh;}
             if(percent is double p && paint){g.DrawLine(track,19,y+4,409,y+4);if(p>0)g.DrawLine(progress,19,y+4,19+390*(float)Math.Clamp(p/100,0,1),y+4);}

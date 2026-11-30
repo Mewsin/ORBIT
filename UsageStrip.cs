@@ -11,15 +11,15 @@ internal sealed class UsageStrip : Form
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
     readonly System.Windows.Forms.Timer stacking=new(){Interval=150};
     readonly System.Windows.Forms.Timer placement=new(){Interval=6000};
-    readonly List<(string label,double? percent)>[,] rows=new List<(string,double?)>[3,2];
+    readonly List<(string model,string label,double? percent)>[,] rows=new List<(string,string,double?)>[3,2];
     readonly float[] groupWidths=new float[3];
-    readonly List<(float label,float value)>[] columns=[[],[],[]];
+    readonly List<(float model,float label,float value)>[] columns=[[],[],[]];
     readonly int[] providerIds=new int[3];
     int providerCount;
     const float IconWidth=26, RailWidth=24, CellGap=6;
     readonly Font metricFont=new("맑은 고딕",11,GraphicsUnit.Pixel);
-    readonly StringFormat fmt=new(){LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap};
     readonly StringFormat right=new(){Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap};
+    readonly StringFormat modelFormat=new(){Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap};
     float naturalWidth;
     protected override bool ShowWithoutActivation=>true;
     protected override CreateParams CreateParams {get {var cp=base.CreateParams;cp.ExStyle|=0x08000000|0x80;return cp;}}
@@ -52,28 +52,44 @@ internal sealed class UsageStrip : Form
             providerIds[i]=provider.Id;
             foreach(var row in provider.Data.Rows??[new QuotaRow(provider.Data.Unit,provider.Data.Percent,"")]){
                 var parts=row.Label.Split(" · ",2);string group=parts.Length==2?parts[0]:"";
-                string label=parts[^1].Replace(" 한도","").Replace(" 사용률","").Replace("7일","주간");int r;
+                string model="";string label=parts[^1].Replace(" 한도","").Replace(" 사용률","").Replace(" 잔여율","").Replace("7일","주간");int r;
                 if(provider.Id==0){r=index%2;if(group!=""&&!group.Equals("codex",StringComparison.OrdinalIgnoreCase))label=group+" "+label;}
                 else if(provider.Id==1){r=label.Any(char.IsAsciiLetter)?1:0;}
-                else{if(!groups.Contains(group))groups.Add(group);r=groups.IndexOf(group)%2;
-                    var shortGroup=group.Replace("Gemini Models","Gemini",StringComparison.OrdinalIgnoreCase).Replace("Claude and GPT models","Claude/GPT",StringComparison.OrdinalIgnoreCase);
-                    if(!rows[i,r].Any()||groups.IndexOf(group)>=2)label=(shortGroup+" "+label).Trim();}
-                rows[i,r].Add((label,row.Percent));index++;
+                else{bool first=!groups.Contains(group);if(first)groups.Add(group);r=groups.IndexOf(group)%2;
+                    if(first)model=group.Replace("Gemini Models","Gemini",StringComparison.OrdinalIgnoreCase).Replace("Claude and GPT models","Claude/GPT",StringComparison.OrdinalIgnoreCase);}
+                rows[i,r].Add((model,label,row.Percent));index++;
             }
             int n=Math.Max(rows[i,0].Count,rows[i,1].Count);columns[i].Clear();
             for(int c=0;c<n;c++){
-                float label=0,value=0;
+                float model=0,label=0,value=0;
                 for(int r=0;r<2;r++){int j=c-(n-rows[i,r].Count);if(j<0)continue;
-                    var cell=rows[i,r][j];label=Math.Max(label,g.MeasureString(cell.label,metricFont).Width);
+                    var cell=rows[i,r][j];if(cell.model.Length>0)model=Math.Max(model,cell.model is "Gemini" or "Claude/GPT"?28:g.MeasureString(cell.model,metricFont).Width+4);label=Math.Max(label,g.MeasureString(cell.label,metricFont).Width);
                     value=Math.Max(value,g.MeasureString(Percent(cell.percent),metricFont).Width);}
-                columns[i].Add((label,value));
+                columns[i].Add((model,label,value));
             }
-            groupWidths[i]=IconWidth+columns[i].Sum(c=>c.label+3+RailWidth+2+c.value)+Math.Max(0,n-1)*CellGap+2;
+            groupWidths[i]=IconWidth+columns[i].Sum(c=>c.model+c.label+3+RailWidth+2+c.value)+Math.Max(0,n-1)*CellGap+2;
             naturalWidth+=groupWidths[i];
         }
         PositionStrip();
     }
     static string Percent(double? pct)=>pct is double p?$"{p:0.#}%":"—";
+    void DrawModel(Graphics g,string model,RectangleF box,Brush accent){
+        if(model is not ("Gemini" or "Claude/GPT")){g.DrawString(model,metricFont,accent,box,modelFormat);return;}
+        var state=g.Save();g.TranslateTransform(box.Left+box.Width/2,box.Top+box.Height/2);
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        if(model=="Gemini"){
+            using var star=new System.Drawing.Drawing2D.GraphicsPath();
+            star.AddBezier(0,-7,1,-2,2,-1,7,0);star.AddBezier(7,0,2,1,1,2,0,7);
+            star.AddBezier(0,7,-1,2,-2,1,-7,0);star.AddBezier(-7,0,-2,-1,-1,-2,0,-7);
+            using var blue=new SolidBrush(Color.CornflowerBlue);g.FillPath(blue,star);
+        }else{
+            using var sun=new Pen(Studio.Accents[1],1.4f);
+            for(int j=0;j<11;j++){double a=j*Math.PI*2/11;g.DrawLine(sun,-6,0,-6+5*(float)Math.Cos(a),5*(float)Math.Sin(a));}
+            using var knot=new Pen(Studio.Accents[0],1f);g.TranslateTransform(6,0);
+            for(int j=0;j<6;j++){g.DrawEllipse(knot,-1,-4.6f,4.3f,6);g.RotateTransform(60);}
+        }
+        g.Restore(state);
+    }
     static void DrawMark(Graphics g,int id,float x){
         using var pen=new Pen(Studio.Accents[id],1.8f){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round,LineJoin=System.Drawing.Drawing2D.LineJoin.Round};
         var state=g.Save();g.TranslateTransform(x+13,21);g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -106,18 +122,17 @@ internal sealed class UsageStrip : Form
             for(int r=0;r<2;r++){float pos=x+IconWidth;float y=rows[i,1-r].Count==0?11:2+r*19;
                 for(int c=0;c<columns[i].Count;c++){
                     var col=columns[i][c];int j=c-(columns[i].Count-rows[i,r].Count);
-                    if(j>=0){var (label,pct)=rows[i,r][j];
-                        // A shorter row spans the unused columns; its label stays next to the icon.
-                        float left=j==0?x+IconWidth:pos;
-                        g.DrawString(label,metricFont,muted,new RectangleF(left,y,pos+col.label-left+1,18),fmt);
-                        float bx=pos+col.label+3;g.FillRectangle(rail,bx,y+8,RailWidth,3);
+                    if(j>=0){var (model,label,pct)=rows[i,r][j];
+                        if(model.Length>0)DrawModel(g,model,new RectangleF(pos,y,col.model-4,18),accent);
+                        g.DrawString(label,metricFont,muted,new RectangleF(pos+col.model,y,col.label,18),right);
+                        float bx=pos+col.model+col.label+3;g.FillRectangle(rail,bx,y+8,RailWidth,3);
                         if(pct is double p)g.FillRectangle(accent,bx,y+8,(float)Math.Clamp(p/100,0,1)*RailWidth,3);
                         g.DrawString(Percent(pct),metricFont,text,new RectangleF(bx+RailWidth+2,y,col.value,18),right);
                     }
-                    pos+=col.label+3+RailWidth+2+col.value+CellGap;
+                    pos+=col.model+col.label+3+RailWidth+2+col.value+CellGap;
                 }
             }x+=groupWidths[i];
         }
     }
-    protected override void Dispose(bool disposing){if(disposing){stacking.Dispose();placement.Dispose();metricFont.Dispose();fmt.Dispose();right.Dispose();}base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){stacking.Dispose();placement.Dispose();metricFont.Dispose();right.Dispose();modelFormat.Dispose();}base.Dispose(disposing);}
 }

@@ -31,6 +31,11 @@ internal static class Checks
         Check(agy?.Rows?.Select(row => row.Percent).SequenceEqual(new double?[] { 25, 75 }) == true,
             "retain Antigravity quota windows");
         Check(AgyReport.Parse("[]") is null, "reject missing Antigravity CLI response");
+        var reversed=agy! with {Rows=[new("Gemini · 주간 사용률",70,""),new("Claude/GPT · 주간 사용률",50,""),new("Gemini · 5시간 사용률",20,""),new("Claude/GPT · 5시간 사용률",10,"")]};
+        foreach(bool remaining in new[]{false,true}){
+            var windows=reversed.ForDisplay(remaining).Rows!;
+            Check(windows[0].Label.Contains("Gemini · 5시간") && windows[1].Label.Contains("Gemini · 주간") && windows[2].Label.Contains("Claude/GPT · 5시간") && windows[3].Label.Contains("Claude/GPT · 주간"),"five-hour quota leads each model group");
+        }
 
         using var codexDocument = JsonDocument.Parse("""
             {"rateLimitsByLimitId":{"codex":{"limitName":"Codex","primary":{"usedPercent":37,"windowDurationMins":300,"resetsAt":1796097600},"secondary":{"usedPercent":62,"windowDurationMins":10080,"resetsAt":1796702400}}}}
@@ -84,6 +89,13 @@ internal static class Checks
                 return filled.B > 210 && empty.B < 100;
             }).ToList();
             Check(rails.Count > 1 && rails.Max() - rails.Min() > 30, $"both quota bars visible at width {width}");
+            var reference=new Meter("100%","잔여율","",100,[new("주간",100,"재설정 시각 없음")]);
+            card.UpdateData(reference);int oneLine=card.MeasureHeight(width);
+            foreach(string period in new[]{"주간","5시간"}){
+                card.UpdateData(reference with {Rows=[new($"Claude and GPT models · {period} 잔여율",100,"재설정 시각 없음")]});
+                Check(card.MeasureHeight(width)==oneLine,$"{period} Antigravity label fits beside 100% at width {width}");
+            }
+            card.UpdateData(agy!);
         }
 
         var shortHeight = card.MeasureHeight(428);

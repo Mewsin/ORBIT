@@ -13,7 +13,7 @@ internal static class CodexSource
     {
         var executable = AccountCli.PathFor(0);
         if (executable is null)
-            return Unavailable("Codex CLI를 찾을 수 없음");
+            return Unavailable("Codex CLI를 찾을 수 없음") with {SignedIn=false};
 
         try
         {
@@ -44,14 +44,14 @@ internal static class CodexSource
                 if (account is null)
                     return Unavailable("Codex 계정 확인 실패");
                 if (!IsChatGptAccount(account.Value))
-                    return Unavailable("Codex ChatGPT 계정이 아님");
+                    return Unavailable("Codex ChatGPT 계정이 아님") with {SignedIn=false};
 
                 WriteRequest(process.StandardInput, 3, "account/rateLimits/read", new { });
                 var rateLimits = ReadResponse(process.StandardOutput, 3, timeout.Token);
                 if (rateLimits is null)
-                    return Unavailable("Codex 사용량 조회 실패");
+                    return Unavailable("Codex 사용량 조회 실패") with {SignedIn=true};
 
-                return Parse(rateLimits.Value);
+                return Parse(rateLimits.Value) with {SignedIn=true};
             }
             finally
             {

@@ -20,7 +20,7 @@ See which limit you're approaching without opening three account pages. ORBIT sh
 | Claude Code | Five-hour, weekly and model-specific weekly limits such as Fable, when reported |
 | Antigravity | Quota windows for each model group reported by the `agy` CLI |
 
-`—` means unavailable, not zero. The screenshots are snapshots of a real session; your plan may report different windows.
+Only connected providers appear in the dashboard, taskbar and tray. A temporary fetch failure leaves the provider visible with `—` (unavailable, not zero or signed out). Add another provider from **계정 로그인**.
 
 <details open>
 <summary><strong>Dashboard preview</strong></summary>
@@ -29,7 +29,9 @@ See which limit you're approaching without opening three account pages. ORBIT sh
 
 </details>
 
-Usage refreshes once a minute by default. Press `F5` to refresh now. Closing the window keeps ORBIT in the notification area; right-click its tray icon and choose **종료** (Exit) to quit.
+Choose a refresh interval of **1, 3, 5, 10 or 15 minutes** for each provider in Settings. Defaults: **Codex 1 min · Claude 3 min · Antigravity 1 min**. On HTTP 429, Claude waits for `Retry-After`. Without a valid delay, it backs off from five minutes up to one hour. `F5` does not bypass the cooldown.
+
+Closing the window keeps ORBIT in the notification area; right-click its tray icon and choose **종료** (Exit) to quit.
 
 ### Build from source
 

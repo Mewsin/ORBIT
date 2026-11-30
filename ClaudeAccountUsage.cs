@@ -12,6 +12,8 @@ internal static class ClaudeAccountUsage
     private const int MaxCredentialBytes = 1024 * 1024;
     private const int MaxResponseBytes = 1024 * 1024;
     private static readonly Uri UsageUri = new("https://api.anthropic.com/api/oauth/usage");
+    private static readonly object retryLock = new();
+    private static int retryStreak;
 
     internal static Meter? Read()
     {
@@ -28,9 +30,20 @@ internal static class ClaudeAccountUsage
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             request.Headers.Add("anthropic-beta", "oauth-2025-04-20");
             using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead);
-            if (response.StatusCode != HttpStatusCode.OK ||
-                response.Content.Headers.ContentLength is > MaxResponseBytes)
-                return null;
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                var retryAt = RecordRateLimit(response.Headers, DateTimeOffset.Now);
+                return new Meter("—", "사용량 조회 불가",
+                    $"Anthropic 조회 요청 한도에 도달했습니다 (HTTP 429). 다음 조회 가능 시간: {retryAt.LocalDateTime:yyyy년 M월 d일 HH:mm:ss}.",
+                    RetryAt: retryAt);
+            }
+            if (response.StatusCode != HttpStatusCode.OK)
+                return new Meter("—","사용량 조회 불가",response.StatusCode switch {
+                    HttpStatusCode.Unauthorized=>"Anthropic에서 현재 인증을 승인하지 않았습니다 (HTTP 401).",
+                    HttpStatusCode.Forbidden=>"이 계정의 사용량 조회 권한이 없습니다 (HTTP 403).",
+                    _=>$"Anthropic 사용량 조회 실패 (HTTP {(int)response.StatusCode})."});
+            ResetRetryStreak();
+            if(response.Content.Headers.ContentLength is > MaxResponseBytes)return null;
 
             using var stream = response.Content.ReadAsStream();
             using var limited = new LimitedReadStream(stream, MaxResponseBytes);
@@ -54,6 +67,34 @@ internal static class ClaudeAccountUsage
         {
             return null;
         }
+    }
+
+    internal static DateTimeOffset RetryAt(HttpResponseHeaders headers, DateTimeOffset now, int streak)
+    {
+        var retryAfter = headers.RetryAfter;
+        if (retryAfter?.Delta is TimeSpan delta && delta > TimeSpan.Zero)
+            return now + delta;
+        if (retryAfter?.Date is DateTimeOffset date && date > now)
+            return date;
+
+        var minutes = 5 * (1 << Math.Clamp(streak, 0, 4));
+        return now.AddMinutes(Math.Min(minutes, 60));
+    }
+
+    private static DateTimeOffset RecordRateLimit(HttpResponseHeaders headers, DateTimeOffset now)
+    {
+        lock (retryLock)
+        {
+            var retryAt = RetryAt(headers, now, retryStreak);
+            retryStreak = Math.Min(retryStreak + 1, 4);
+            return retryAt;
+        }
+    }
+
+    private static void ResetRetryStreak()
+    {
+        lock (retryLock)
+            retryStreak = 0;
     }
 
     private static string? ReadAccessToken()

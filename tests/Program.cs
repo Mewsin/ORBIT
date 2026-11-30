@@ -13,6 +13,8 @@ internal static class Checks
     [STAThread]
     static void Main()
     {
+        ScheduleChecks.Run();
+        RetryChecks.Run();
         var claude = ClaudeAccountUsage.Parse("""
             {"five_hour":{"utilization":11,"resets_at":"2026-12-01T04:00:00Z"},"seven_day":{"utilization":42,"resets_at":"2026-12-06T04:00:00Z"},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":67,"resets_at":"2026-12-06T04:00:00Z","scope":{"model":{"id":"fable","display_name":"Fable"}}},{"kind":"weekly_scoped","group":"weekly","percent":false,"scope":{"model":{"display_name":"Invalid"}}}]}
             """);
@@ -43,12 +45,25 @@ internal static class Checks
 
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
-        using var form = new Dashboard();
+        using var profile= new TemporaryProfile();
+        using var form = new Dashboard(profile.File);
         form.CreateControl();
         using var image = new Bitmap(form.Width, form.Height);
         form.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size));
         var cards = form.Controls.OfType<Panel>().Single().Controls.OfType<MeterCard>().ToArray();
-        Check(cards.Length == 3, "dashboard renders three scrollable service cards");
+        var unknown=new Meter("—","조회 불가","네트워크 오류");
+        form.ApplyReading(1,new Meter("42%","주간","계정",42),true);
+        Check(form.Text.Contains("Claude")&&!form.Text.Contains("Codex")&&!form.Text.Contains("Antigravity"),"only connected Claude appears in summary");
+        int singleHeight=form.Height;
+        form.ApplyReading(0,unknown,null);
+        Check(form.Height==singleHeight,"unconfirmed provider adds no dashboard space");
+        form.ApplyReading(1,unknown,null);
+        Check(form.Text.Contains("Claude")&&form.Text.Contains("—"),"temporary quota failure retains connected provider without stale usage");
+        using(var restored=new Dashboard(profile.File)){restored.ApplyReading(1,unknown,null);Check(restored.Text.Contains("Claude"),"connection survives restart during outage");}
+        form.ApplyReading(0,new Meter("8%","주간","계정",8),true);
+        Check(form.Height>singleHeight&&form.Text.Contains("Codex"),"second connection adds a dashboard card");
+        form.ApplyReading(1,unknown,false);form.ApplyReading(0,unknown,false);
+        Check(!form.Text.Contains("Claude")&&!form.Text.Contains("Codex"),"confirmed logout removes providers");
 
         using var card = new MeterCard(2);
         card.UpdateData(agy!);
@@ -72,5 +87,10 @@ internal static class Checks
             Rows = [new QuotaRow(new string('한', 140), 25, new string('글', 200)), agy.Rows![1]]
         });
         Check(card.MeasureHeight(428) > shortHeight + 65, "long labels and reset notes wrap and grow card");
+    }
+    private sealed class TemporaryProfile : IDisposable{
+        readonly DirectoryInfo dir=Directory.CreateTempSubdirectory("orbit-display-");
+        internal string File=>Path.Combine(dir.FullName,"window.json");
+        public void Dispose()=>dir.Delete(true);
     }
 }

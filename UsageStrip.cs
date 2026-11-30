@@ -14,6 +14,8 @@ internal sealed class UsageStrip : Form
     readonly List<(string label,double? percent)>[,] rows=new List<(string,double?)>[3,2];
     readonly float[] groupWidths=new float[3];
     readonly List<(float label,float value)>[] columns=[[],[],[]];
+    readonly int[] providerIds=new int[3];
+    int providerCount;
     const float IconWidth=26, RailWidth=24, CellGap=6;
     readonly Font metricFont=new("맑은 고딕",11,GraphicsUnit.Pixel);
     readonly StringFormat fmt=new(){LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap};
@@ -39,16 +41,20 @@ internal sealed class UsageStrip : Form
         if(bar!=IntPtr.Zero && GetAncestor(hit,2 /* GA_ROOT */)==bar)
             SetWindowPos(Handle,new IntPtr(-1) /* HWND_TOPMOST */,0,0,0,0,0x0013 /* NOMOVE | NOSIZE | NOACTIVATE */);
     }
-    internal void UpdateMeters(IReadOnlyList<Meter> data)
+    internal void UpdateMeters(IReadOnlyList<(int Id,Meter Data)> data)
     {
-        using var g=CreateGraphics();naturalWidth=0;
+        using var g=CreateGraphics();naturalWidth=0;providerCount=data.Count;
         for(int i=0;i<3;i++){
+            groupWidths[i]=0;
             rows[i,0].Clear();rows[i,1].Clear();var groups=new List<string>();int index=0;
-            foreach(var row in data[i].Rows??[new QuotaRow(data[i].Unit,data[i].Percent,"")]){
+            if(i>=data.Count){columns[i].Clear();continue;}
+            var provider=data[i];
+            providerIds[i]=provider.Id;
+            foreach(var row in provider.Data.Rows??[new QuotaRow(provider.Data.Unit,provider.Data.Percent,"")]){
                 var parts=row.Label.Split(" · ",2);string group=parts.Length==2?parts[0]:"";
                 string label=parts[^1].Replace(" 한도","").Replace(" 사용률","").Replace("7일","주간");int r;
-                if(i==0){r=index%2;if(group!=""&&!group.Equals("codex",StringComparison.OrdinalIgnoreCase))label=group+" "+label;}
-                else if(i==1){r=label.Any(char.IsAsciiLetter)?1:0;}
+                if(provider.Id==0){r=index%2;if(group!=""&&!group.Equals("codex",StringComparison.OrdinalIgnoreCase))label=group+" "+label;}
+                else if(provider.Id==1){r=label.Any(char.IsAsciiLetter)?1:0;}
                 else{if(!groups.Contains(group))groups.Add(group);r=groups.IndexOf(group)%2;
                     var shortGroup=group.Replace("Gemini Models","Gemini",StringComparison.OrdinalIgnoreCase).Replace("Claude and GPT models","Claude/GPT",StringComparison.OrdinalIgnoreCase);
                     if(!rows[i,r].Any()||groups.IndexOf(group)>=2)label=(shortGroup+" "+label).Trim();}
@@ -68,11 +74,11 @@ internal sealed class UsageStrip : Form
         PositionStrip();
     }
     static string Percent(double? pct)=>pct is double p?$"{p:0.#}%":"—";
-    static void DrawMark(Graphics g,int i,float x){
-        using var pen=new Pen(Studio.Accents[i],1.8f){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round,LineJoin=System.Drawing.Drawing2D.LineJoin.Round};
+    static void DrawMark(Graphics g,int id,float x){
+        using var pen=new Pen(Studio.Accents[id],1.8f){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round,LineJoin=System.Drawing.Drawing2D.LineJoin.Round};
         var state=g.Save();g.TranslateTransform(x+13,21);g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        if(i==0){g.DrawLines(pen,new PointF[]{new(-7,-5),new(-2,0),new(-7,5)});g.DrawLine(pen,0,5,6,5);}
-        else if(i==1){for(int j=0;j<13;j++){double a=j*Math.PI*2/13;float len=j%3==0?8:6.4f;g.DrawLine(pen,0,0,len*(float)Math.Cos(a),len*(float)Math.Sin(a));}}
+        if(id==0){g.DrawLines(pen,new PointF[]{new(-7,-5),new(-2,0),new(-7,5)});g.DrawLine(pen,0,5,6,5);}
+        else if(id==1){for(int j=0;j<13;j++){double a=j*Math.PI*2/13;float len=j%3==0?8:6.4f;g.DrawLine(pen,0,0,len*(float)Math.Cos(a),len*(float)Math.Sin(a));}}
         else{g.DrawBezier(pen,-8,5,-4,5,-3,0,-1,-5);g.DrawBezier(pen,-1,-5,2,-11,2,4,8,5);}
         g.Restore(state);
     }
@@ -88,14 +94,15 @@ internal sealed class UsageStrip : Form
     void PositionStrip(){if(naturalWidth<=0)return;var space=FreeSpace();float dpi=DeviceDpi/96f;
         int w=Math.Min(space.Width,(int)Math.Ceiling(naturalWidth*dpi)),h=Math.Min(space.Height,(int)Math.Ceiling(42*dpi));SetBounds(space.Right-w,space.Top+(space.Height-h)/2,w,h);Invalidate();}
     protected override void OnPaint(PaintEventArgs e){
-        if(naturalWidth<=0)return;var g=e.Graphics;g.Clear(Studio.Ground);g.ScaleTransform(Width/naturalWidth,Height/42f);
+        var g=e.Graphics;g.Clear(Studio.Ground);if(naturalWidth<=0)return;g.ScaleTransform(Width/naturalWidth,Height/42f);
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         using var rail=new SolidBrush(Studio.Line);using var text=new SolidBrush(Studio.Ink);using var muted=new SolidBrush(Studio.Muted);
         float x=0;
-        for(int i=0;i<3;i++){
-            using var accent=new SolidBrush(Studio.Accents[i]);
+        for(int i=0;i<providerCount;i++){
+            int id=providerIds[i];
+            using var accent=new SolidBrush(Studio.Accents[id]);
             if(i>0)g.FillRectangle(rail,x,6,1,30);
-            DrawMark(g,i,x);
+            DrawMark(g,id,x);
             for(int r=0;r<2;r++){float pos=x+IconWidth;float y=rows[i,1-r].Count==0?11:2+r*19;
                 for(int c=0;c<columns[i].Count;c++){
                     var col=columns[i][c];int j=c-(columns[i].Count-rows[i,r].Count);

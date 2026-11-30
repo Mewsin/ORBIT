@@ -12,26 +12,36 @@ internal sealed class Dashboard : Form
     private readonly ToolTip tips = new() { AutoPopDelay=15000 };
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu = new();
-    private readonly System.Windows.Forms.Timer timer = new() { Interval=60000 };
-    private readonly ToolStripMenuItem pin = new("항상 위에 표시"), auto = new("1분마다 새로고침");
-    private static readonly string Config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OrbitWidget","window.json");
+    private readonly System.Windows.Forms.Timer timer = new() { Interval=15000 };
+    private readonly ToolStripMenuItem pin = new("항상 위에 표시"), auto = new("자동 새로고침");
+    private readonly string Config;
+    private int connected;
+    private readonly Label empty=new(){ForeColor=Studio.Muted,TextAlign=ContentAlignment.MiddleCenter};
     private string? agyPath;
     private readonly ToolStripMenuItem taskbar=new("작업표시줄에 표시"){CheckOnClick=true,Checked=true};
     private Icon? summaryIcon;
     private readonly UsageStrip strip;
-    private sealed record Pref(bool Pin, bool Auto, int X, int Y, string? AgyPath = null, bool Taskbar = true);
-    private bool busy, readAgain, exitRequested;
+    private sealed record Pref(bool Pin, bool Auto, int X, int Y, string? AgyPath = null, bool Taskbar = true, int Connected=0,
+        int CodexInterval=1, int ClaudeInterval=3, int AgyInterval=1, DateTimeOffset? CodexRetryAt=null,
+        DateTimeOffset? ClaudeRetryAt=null, DateTimeOffset? AgyRetryAt=null);
+    private ProviderSchedule[] schedules =
+    [
+        new ProviderSchedule(1), new ProviderSchedule(3), new ProviderSchedule(1)
+    ];
+    private bool exitRequested;
     private string updated="첫 조회 대기 중";
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
-    public Dashboard()
+    public Dashboard(string? configPath=null)
     {
+        Config=configPath??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OrbitWidget","window.json");
         strip=new UsageStrip(Restore);
         Text="Orbit  ·  AI Usage Monitor"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor=Studio.Ground; DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.None; FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false; StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(476,556); Font=new Font("맑은 고딕",9); KeyPreview=true;
         Controls.Add(viewport);
+        viewport.Controls.Add(empty);
         for(int i=0;i<3;i++){int id=i;viewport.Controls.Add(cards[i]);cards[i].Click+=(_,_)=>ShowDetail(id);}
-        Configure(refresh,"새로고침",(_,_)=>_ = LoadMeters()); Configure(options,"설정  ···",(_,_)=>menu.Show(options,new Point(0,options.Height)));
+        Configure(refresh,"새로고침",(_,_)=>_ = LoadMeters(bypassInterval:true)); Configure(options,"설정  ···",(_,_)=>menu.Show(options,new Point(0,options.Height)));
         Configure(connect,"계정 로그인",(_,_)=>accounts.Show(connect,new Point(0,connect.Height)));
         connect.ForeColor=Studio.Accents[0]; tips.SetToolTip(connect,"서비스를 선택해 공식 로그인을 엽니다. 기존 로그인은 자동 사용합니다.");
         for(int i=0;i<3;i++){int id=i;var item=new ToolStripMenuItem(Studio.Names[id]+" · 확인 중");accounts.Items.Add(item);item.Click+=async (_,_)=>{item.Enabled=false;try{await Login(id);}finally{if(!IsDisposed)item.Enabled=true;}};}
@@ -39,31 +49,49 @@ internal sealed class Dashboard : Form
         menu.Renderer=new ToolStripProfessionalRenderer(new Studio.MenuPalette()){RoundedEdges=false};
         menu.ForeColor=Studio.Ink;
         menu.Items.Add("위젯 열기",null,(_,_)=>Restore()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(pin);menu.Items.Add(auto);
+        for (int i = 0; i < cards.Length; i++)
+        {
+            int id = i;
+            var intervals = new ToolStripMenuItem(Studio.Names[i] + " 새로고침 간격");
+            foreach (int minutes in ProviderSchedule.AllowedIntervals)
+            {
+                int selected = minutes;
+                var choice = new ToolStripMenuItem(selected + "분") { CheckOnClick = true };
+                choice.Click += (_, _) => SetInterval(id, selected);
+                intervals.DropDownItems.Add(choice);
+            }
+            menu.Items.Add(intervals);
+        }
         pin.CheckOnClick=auto.CheckOnClick=true;auto.Checked=true;
         menu.Items.Add(taskbar);
         accounts.Renderer=menu.Renderer;accounts.ForeColor=Studio.Ink;
         menu.Items.Add("트레이로 숨기기",null,(_,_)=>Hide()); menu.Items.Add("종료",null,(_,_)=>{exitRequested=true;Close();});
         tray=new NotifyIcon { Icon=Icon,Text="Orbit · AI 사용량",ContextMenuStrip=menu,Visible=true }; tray.DoubleClick+=(_,_)=>Restore();
-        try { var p=JsonSerializer.Deserialize<Pref>(File.ReadAllText(Config)); if(p!=null){taskbar.Checked=p.Taskbar;agyPath=p.AgyPath;if(agyPath!=null)Environment.SetEnvironmentVariable("ANTIGRAVITY_CLI_PATH",agyPath);TopMost=pin.Checked=p.Pin;auto.Checked=p.Auto;if(Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Rectangle(p.X,p.Y,120,80)))){StartPosition=FormStartPosition.Manual;Location=new Point(p.X,p.Y);}} } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) { }
+        try { var p=JsonSerializer.Deserialize<Pref>(File.ReadAllText(Config)); if(p!=null){connected=p.Connected&7;schedules=[new ProviderSchedule(p.CodexInterval,p.CodexRetryAt),new ProviderSchedule(p.ClaudeInterval,p.ClaudeRetryAt),new ProviderSchedule(p.AgyInterval,p.AgyRetryAt)];taskbar.Checked=p.Taskbar;agyPath=p.AgyPath;if(agyPath!=null)Environment.SetEnvironmentVariable("ANTIGRAVITY_CLI_PATH",agyPath);TopMost=pin.Checked=p.Pin;auto.Checked=p.Auto;if(Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Rectangle(p.X,p.Y,120,80)))){StartPosition=FormStartPosition.Manual;Location=new Point(p.X,p.Y);}} } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) { }
         ShowInTaskbar=taskbar.Checked;
         taskbar.CheckedChanged+=(_,_)=>{ShowInTaskbar=taskbar.Checked;if(taskbar.Checked&&!Visible){WindowState=FormWindowState.Minimized;Show();}UpdateSummary();Save();};
         pin.CheckedChanged+=(_,_)=>{TopMost=pin.Checked;Save();};auto.CheckedChanged+=(_,_)=>{timer.Enabled=auto.Checked;Invalidate();Save();};
-        timer.Tick+=(_,_)=>_ = LoadMeters(); Shown+=(_,_)=>{timer.Enabled=auto.Checked;UpdateSummary();_ = LoadMeters();};
-        KeyDown+=(_,e)=>{if(e.KeyCode==Keys.F5){e.Handled=true;_ = LoadMeters();}};
+        timer.Tick+=(_,_)=>_ = LoadMeters(); Shown+=(_,_)=>{timer.Enabled=auto.Checked;UpdateSummary();_ = LoadMeters(bypassInterval:true);};
+        KeyDown+=(_,e)=>{if(e.KeyCode==Keys.F5){e.Handled=true;_ = LoadMeters(bypassInterval:true);}};
+        UpdateIntervalMenu();
     }
     private void SizeLayout()
     {
         float s=DeviceDpi/96f; int D(int x)=>(int)Math.Round(x*s);
         int width=D(428), gap=D(9), top=D(145), footer=D(54);
-        var heights=cards.Select(card=>card.MeasureHeight(width)).ToArray();
-        int content=heights.Sum()+gap*(cards.Length-1);
+        var active=Enumerable.Range(0,cards.Length).Where(IsConnected).ToArray();
+        var heights=active.Select(i=>cards[i].MeasureHeight(width)).ToArray();
+        int content=active.Length==0?D(70):heights.Sum()+gap*(active.Length-1);
         int maxHeight=Screen.FromControl(this).WorkingArea.Height-(Height-ClientSize.Height)-D(12);
         int visible=Math.Min(content,Math.Max(D(64),maxHeight-top-footer));
         var scroll=-viewport.AutoScrollPosition.Y;
         viewport.SuspendLayout();viewport.AutoScrollPosition=Point.Empty;
         ClientSize=new Size(D(476),top+visible+footer);
         viewport.SetBounds(0,top,ClientSize.Width,visible);
-        int y=0;for(int i=0;i<cards.Length;i++){cards[i].SetBounds(D(24),y,width,heights[i]);y+=heights[i]+gap;}
+        empty.Text=schedules.Any(schedule=>schedule.IsRefreshing)?"연결된 계정을 확인하고 있습니다.":"표시할 계정이 없습니다. 아래 ‘계정 로그인’을 선택하세요.";
+        empty.SetBounds(D(24),0,width,D(70));empty.Visible=active.Length==0;
+        for(int i=0;i<cards.Length;i++)cards[i].Visible=IsConnected(i);
+        int y=0;for(int j=0;j<active.Length;j++){cards[active[j]].SetBounds(D(24),y,width,heights[j]);y+=heights[j]+gap;}
         viewport.AutoScrollMinSize=new Size(0,content);
         viewport.ResumeLayout(true);viewport.AutoScrollPosition=new Point(0,scroll);
         refresh.SetBounds(D(288),ClientSize.Height-D(41),D(82),D(29));options.SetBounds(D(377),refresh.Top,D(75),D(29));
@@ -82,36 +110,71 @@ internal sealed class Dashboard : Form
             using var cli=AccountCli.Login(id);
             if(cli==null)return;
             await cli.WaitForExitAsync();
-            if(!IsDisposed)await LoadMeters();
+            if(!IsDisposed)await LoadMeters(bypassInterval:true,only:id);
         }
         catch(Exception e) when(e is System.ComponentModel.Win32Exception or FileNotFoundException){if(!IsDisposed)MessageBox.Show(this,$"{Studio.Names[id]} 공식 CLI를 실행할 수 없습니다. 설치 상태를 확인하세요.");}
     }
-    private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Config)!);var loc=WindowState==FormWindowState.Normal?Location:RestoreBounds.Location;File.WriteAllText(Config,JsonSerializer.Serialize(new Pref(pin.Checked,auto.Checked,loc.X,loc.Y,agyPath,taskbar.Checked)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}}
+    private bool IsConnected(int id)=>(connected&(1<<id))!=0;
+    private void SetInterval(int id, int minutes)
+    {
+        schedules[id].SetInterval(minutes, DateTimeOffset.UtcNow);
+        UpdateIntervalMenu();
+        Save();
+    }
+    private void UpdateIntervalMenu()
+    {
+        for (int i = 0; i < cards.Length; i++)
+        {
+            var menuItem = (ToolStripMenuItem)menu.Items.Cast<ToolStripItem>().Single(item => item.Text == Studio.Names[i] + " 새로고침 간격");
+            foreach (ToolStripMenuItem item in menuItem.DropDownItems)
+                item.Checked = item.Text == schedules[i].IntervalMinutes + "분";
+        }
+    }
+    private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Config)!);var loc=WindowState==FormWindowState.Normal?Location:RestoreBounds.Location;File.WriteAllText(Config,JsonSerializer.Serialize(new Pref(pin.Checked,auto.Checked,loc.X,loc.Y,agyPath,taskbar.Checked,connected,schedules[0].IntervalMinutes,schedules[1].IntervalMinutes,schedules[2].IntervalMinutes,schedules[0].RetryAt,schedules[1].RetryAt,schedules[2].RetryAt)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}}
     private void UpdateSummary(){
-        var data=cards.Select(card=>card.Data).ToArray();
-        if(taskbar.Checked){strip.UpdateMeters(data);if(!strip.Visible)strip.Show();}else strip.Hide();
+        var data=Enumerable.Range(0,cards.Length).Where(IsConnected).Select(i=>(Id:i,Data:cards[i].Data)).ToArray();
+        if(taskbar.Checked&&data.Length>0){strip.UpdateMeters(data);if(!strip.Visible)strip.Show();}else strip.Hide();
         string summary=TaskbarUsage.Summary(data);
         Text=taskbar.Checked?"Orbit · "+summary:"Orbit · AI Usage Monitor";
         tray.Text="한도 중 최대 사용률\n"+summary;
         var old=summaryIcon;summaryIcon=TaskbarUsage.Draw(data);Icon=summaryIcon;tray.Icon=summaryIcon;old?.Dispose();
     }
-    private async Task LoadMeters()
+    private async Task LoadMeters(bool bypassInterval=false, int? only=null)
     {
         if(IsDisposed || Disposing)return;
-        if(busy){readAgain=true;return;}
-        busy=true;refresh.Enabled=false;Invalidate();
         Meter ReadClaude()=>ClaudeAccountUsage.Read()??new Meter("—","계정 조회 불가","로그인 상태, 계정 권한 또는 네트워크를 확인하세요.");
-        try { await Task.WhenAll(new Func<Meter>[] {CodexSource.Read,ReadClaude,AgyReport.Read}.Select(async (source,i)=>{
-            Meter m;try{m=await Task.Run(source);}catch(Exception){m=new("—","조회 실패","사용 기록에 접근할 수 없습니다.");}
-            bool? signedIn=m.Rows is {Count:>0}?true:null;
-            if(i==1 && signedIn==null)signedIn=await Task.Run(AccountCli.ClaudeLoginStatus);
-            if(!IsDisposed && !Disposing){
-                var item=(ToolStripMenuItem)accounts.Items[i];item.Checked=signedIn==true;
-                item.Text=Studio.Names[i]+" · "+(signedIn switch {true=>"로그인됨",false=>"로그인 필요",null=>"로그인 확인 불가"});
-                item.ToolTipText=item.Checked?"클릭하면 다시 로그인합니다.":"클릭하면 공식 로그인 창을 엽니다.";
-                cards[i].UpdateData(m);tips.SetToolTip(cards[i],cards[i].FullDetail);UpdateSummary();if(WindowState!=FormWindowState.Minimized)SizeLayout();}
-        }));updated=$"마지막 조회  {DateTime.Now:HH:mm:ss}"; }
-        finally {busy=false;if(!IsDisposed && !Disposing){refresh.Enabled=true;Invalidate();if(readAgain){readAgain=false;_ = LoadMeters();}}}
+        var now=DateTimeOffset.UtcNow;
+        var tasks=new Func<Meter>[] {CodexSource.Read,ReadClaude,AgyReport.Read}.Select(async (source,i)=>{
+            if(only is not null && i!=only || !schedules[i].TryStart(now,bypassInterval))return;
+            try
+            {
+                Meter m;try{m=await Task.Run(source);}catch(Exception){m=new("—","조회 실패","사용 기록에 접근할 수 없습니다.");}
+                bool? signedIn=m.SignedIn??(m.Rows is {Count:>0}?true:null);
+                if(i==1 && signedIn==null)signedIn=await Task.Run(AccountCli.ClaudeLoginStatus);
+                if(!IsDisposed && !Disposing){
+                    ApplyReading(i,m,signedIn);}
+                schedules[i].Complete(DateTimeOffset.UtcNow,m.RetryAt);
+                Save();
+                updated=$"마지막 조회  {DateTime.Now:HH:mm:ss}";
+            }
+            finally
+            {
+                if(schedules[i].IsRefreshing)schedules[i].Cancel();
+            }
+        });
+        Invalidate();
+        await Task.WhenAll(tasks);
+        if(!IsDisposed && !Disposing){if(connected==0)SizeLayout();Invalidate();}
+    }
+    internal void ApplyReading(int id,Meter meter,bool? signedIn){
+        var old=connected;
+        if(signedIn==true)connected|=1<<id;else if(signedIn==false)connected&=~(1<<id);
+        if(old!=connected)Save();
+        var item=(ToolStripMenuItem)accounts.Items[id];item.Checked=signedIn==true;
+        item.Text=Studio.Names[id]+" · "+(signedIn switch {true=>"로그인됨",false=>"로그인 필요",null=>"로그인 확인 불가"});
+        item.ToolTipText=item.Checked?"클릭하면 다시 로그인합니다.":"클릭하면 공식 로그인 창을 엽니다.";
+        if(signedIn==true && meter.Rows is not {Count:>0} && meter.Percent==null)meter=meter with{Unit="로그인됨 · 사용량 조회 불가"};
+        cards[id].UpdateData(meter);tips.SetToolTip(cards[id],cards[id].FullDetail);UpdateSummary();SizeLayout();
     }
     private void ShowDetail(int i)
     {
@@ -137,7 +200,7 @@ internal sealed class Dashboard : Form
         Studio.Type(g,"AI 사용량 모니터",25,110,240,25,15,Studio.Muted);
         float footer=ClientSize.Height/(ClientSize.Width/476f)-42;
         using var dot=new SolidBrush(auto.Checked?Studio.Accents[0]:Studio.Muted);g.FillEllipse(dot,25,footer+12,6,6);
-        Studio.Type(g,busy?"사용 기록 조회 중…":updated+(connect.Visible?"":auto.Checked?"   ·   자동":"   ·   수동"),37,footer,connect.Visible?133:242,28,12,Studio.Muted);
+        Studio.Type(g,schedules.Any(schedule=>schedule.IsRefreshing)?"사용 기록 조회 중…":updated+(connect.Visible?"":auto.Checked?"   ·   자동":"   ·   수동"),37,footer,connect.Visible?133:242,28,12,Studio.Muted);
     }
     protected override void OnFormClosing(FormClosingEventArgs e)
     {

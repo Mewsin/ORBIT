@@ -14,7 +14,7 @@ internal static class AgyReport
         try
         {
             var executable = AccountCli.PathFor(2);
-            if(executable is null)return new Meter("—","연결 필요","Antigravity CLI가 설치되어 있지 않습니다.");
+            if(executable is null)return new Meter("—","연결 필요","Antigravity CLI가 설치되어 있지 않습니다.",SignedIn:false);
 
             if (!TryGetVersion(executable, out var version) || version < new Version(1, 1, 11))
                 return new Meter("—","조회 불가","CLI 버전 1.1.11 이상이 필요합니다.");

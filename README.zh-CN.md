@@ -1,0 +1,41 @@
+[한국어](README.md) · [English](README.en.md) · [日本語](README.ja.md) · **简体中文**
+
+# ORBIT · Windows 任务栏 AI 用量监视器
+
+不用逐个打开账户页面，就能看到 Codex、Claude Code 和 Antigravity 的用量。进度条表示**已用额度**，不是剩余额度。账户周限额与 Fable 等模型的专属周限额分开显示。
+
+[**下载 Windows x64 版 ↗**](https://github.com/Mewsin/ORBIT/releases/latest) · [从源码运行](#从源码运行) · [许可证](LICENSE)
+
+![任务栏实拍：各服务的额度周期与已用百分比](docs/images/taskbar.png)
+
+### 快速开始
+
+1. 从发布页下载 Windows x64 ZIP，完整解压后运行 `Orbit.exe`。无需单独安装 .NET 运行时。
+2. 安装所用服务的官方 CLI。ORBIT 会使用现有登录状态；要登录或切换账户，请点击 **계정 로그인**（账户登录）并选择服务。应用界面目前为韩语。
+3. 打开 **설정 → 작업표시줄에 표시**（设置 → 在任务栏显示）。小组件会显示在主显示器任务栏的空白处，空间不足时则显示在任务栏上方。点击它即可打开详情。
+
+| 服务 | 显示内容 |
+| --- | --- |
+| Codex | ChatGPT 账户返回的各周期用量与重置时间 |
+| Claude Code | 5 小时限额、周限额，以及 Fable 等模型的专属周限额 |
+| Antigravity | `agy` CLI 返回的各模型组用量与限额周期 |
+
+不同账户可用的额度不同。`—` 表示无法获取，不代表 0%。下图为实际运行截图。
+
+<details open>
+<summary><strong>仪表板预览</strong></summary>
+
+<img src="docs/images/dashboard.png" width="400" alt="按服务和额度周期显示用量与重置时间的仪表板">
+
+</details>
+
+默认每分钟刷新一次，按 `F5` 可立即刷新。关闭窗口后程序会继续在系统托盘运行；右键点击托盘图标，选择 **종료**（退出）即可完全退出。
+
+### 从源码运行
+
+需要 Windows 和 .NET 8 或更高版本的 SDK。
+
+```powershell
+dotnet run --project Orbit.csproj
+dotnet run --project tests/Orbit.Checks.csproj -c Release
+```

@@ -12,7 +12,7 @@ See which limit you're approaching without opening three account pages. Under **
 
 1. Download the Windows x64 ZIP from Releases, extract the entire archive, and run `Orbit.exe`. The .NET runtime is included.
 2. Install the official CLI for each service you use. ORBIT uses existing sign-ins. To sign in or switch accounts, open **계정 로그인** (Account login) and select a provider. The app interface is in Korean.
-3. Enable **설정 → 작업표시줄에 표시** (Settings → Show in taskbar). The strip overlays unused space on the primary taskbar, or sits just above it when there isn't enough room. Click it to open the dashboard.
+3. Enable **설정 → 작업표시줄에 표시** (Settings → Show in taskbar). Under **작업표시줄 모니터**, choose a display or follow the primary monitor. The menu identifies the primary and target displays. Without a suitable taskbar gap, the strip sits at the bottom of the target work area.
 
 | Provider | What you see |
 | --- | --- |
@@ -21,6 +21,12 @@ See which limit you're approaching without opening three account pages. Under **
 | Antigravity | Quota windows for each model group reported by the `agy` CLI |
 
 Only connected providers appear in the dashboard, taskbar and tray. A temporary fetch failure leaves the provider visible with `—` (unavailable, not zero or signed out). Add another provider from **계정 로그인**.
+
+Select providers under **설정 → 보기 설정** (Settings → Display settings). Hiding a provider does not sign it out. Your selection is saved.
+
+Use **작업표시줄 디자인** in Settings to customize the strip's corner radius, border width, border color and background. Changes apply immediately and are saved.
+
+Warnings follow quota **remaining**, in either view: orange at ≤20%, orange-red at ≤10%, and red below 5%.
 
 <details open>
 <summary><strong>Dashboard preview</strong></summary>

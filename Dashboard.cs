@@ -16,6 +16,8 @@ internal sealed class Dashboard : Form
     private readonly ToolStripMenuItem pin = new("항상 위에 표시"), auto = new("자동 새로고침");
     private readonly string Config;
     private int connected;
+    private int selectedProviders=7;
+    private readonly ToolStripMenuItem providerView=new("보기 설정");
     private readonly Label empty=new(){ForeColor=Studio.Muted,TextAlign=ContentAlignment.MiddleCenter};
     private string? agyPath;
     private readonly ToolStripMenuItem taskbar=new("작업표시줄에 표시"){CheckOnClick=true,Checked=true};
@@ -23,10 +25,13 @@ internal sealed class Dashboard : Form
     private readonly UsageStrip strip;
     private readonly Meter?[] readings=new Meter?[3];
     private readonly ToolStripMenuItem usedMode=new("사용량"), remainingMode=new("남은사용량");
+    private readonly ToolStripMenuItem stripDesign=new("작업표시줄 디자인");
     private bool remaining;
+    private StripStyle? appearance;
     private sealed record Pref(bool Pin, bool Auto, int X, int Y, string? AgyPath = null, bool Taskbar = true, int Connected=0,
         int CodexInterval=1, int ClaudeInterval=3, int AgyInterval=1, DateTimeOffset? CodexRetryAt=null,
-        DateTimeOffset? ClaudeRetryAt=null, DateTimeOffset? AgyRetryAt=null,bool Remaining=false);
+        DateTimeOffset? ClaudeRetryAt=null, DateTimeOffset? AgyRetryAt=null,bool Remaining=false,int SelectedProviders=7,string? MonitorDevice=null,
+        StripStyle? Appearance=null);
     private ProviderSchedule[] schedules =
     [
         new ProviderSchedule(1), new ProviderSchedule(3), new ProviderSchedule(1)
@@ -53,6 +58,9 @@ internal sealed class Dashboard : Form
         menu.ForeColor=Studio.Ink;
         menu.Items.Add("위젯 열기",null,(_,_)=>Restore()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(pin);menu.Items.Add(auto);
         var mode=new ToolStripMenuItem("보기 모드");mode.DropDownItems.AddRange(new ToolStripItem[]{remainingMode,usedMode});menu.Items.Add(mode);
+        menu.Items.Add(providerView);
+        var monitors=new ToolStripMenuItem("작업표시줄 모니터");menu.Items.Add(monitors);
+        menu.Opening+=(_,_)=>PopulateMonitors(monitors);
         remainingMode.Click+=(_,_)=>SetViewMode(true);usedMode.Click+=(_,_)=>SetViewMode(false);
         for (int i = 0; i < cards.Length; i++)
         {
@@ -69,10 +77,17 @@ internal sealed class Dashboard : Form
         }
         pin.CheckOnClick=auto.CheckOnClick=true;auto.Checked=true;
         menu.Items.Add(taskbar);
+        ConfigureStripDesignMenu();
+        menu.Items.Add(stripDesign);
         accounts.Renderer=menu.Renderer;accounts.ForeColor=Studio.Ink;
         menu.Items.Add("트레이로 숨기기",null,(_,_)=>Hide()); menu.Items.Add("종료",null,(_,_)=>{exitRequested=true;Close();});
         tray=new NotifyIcon { Icon=Icon,Text="Orbit · AI 사용량",ContextMenuStrip=menu,Visible=true }; tray.DoubleClick+=(_,_)=>Restore();
-        try { var p=JsonSerializer.Deserialize<Pref>(File.ReadAllText(Config)); if(p!=null){remaining=p.Remaining;connected=p.Connected&7;schedules=[new ProviderSchedule(p.CodexInterval,p.CodexRetryAt),new ProviderSchedule(p.ClaudeInterval,p.ClaudeRetryAt),new ProviderSchedule(p.AgyInterval,p.AgyRetryAt)];taskbar.Checked=p.Taskbar;agyPath=p.AgyPath;if(agyPath!=null)Environment.SetEnvironmentVariable("ANTIGRAVITY_CLI_PATH",agyPath);TopMost=pin.Checked=p.Pin;auto.Checked=p.Auto;if(Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Rectangle(p.X,p.Y,120,80)))){StartPosition=FormStartPosition.Manual;Location=new Point(p.X,p.Y);}} } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) { }
+        try { var p=JsonSerializer.Deserialize<Pref>(File.ReadAllText(Config)); if(p!=null){strip.SelectMonitor(p.MonitorDevice);selectedProviders=p.SelectedProviders&7;remaining=p.Remaining;connected=p.Connected&7;schedules=[new ProviderSchedule(p.CodexInterval,p.CodexRetryAt),new ProviderSchedule(p.ClaudeInterval,p.ClaudeRetryAt),new ProviderSchedule(p.AgyInterval,p.AgyRetryAt)];appearance=p.Appearance; if(appearance is { } style){strip.ApplyStyle(style);appearance=strip.Style;}taskbar.Checked=p.Taskbar;agyPath=p.AgyPath;if(agyPath!=null)Environment.SetEnvironmentVariable("ANTIGRAVITY_CLI_PATH",agyPath);TopMost=pin.Checked=p.Pin;auto.Checked=p.Auto;if(Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Rectangle(p.X,p.Y,120,80)))){StartPosition=FormStartPosition.Manual;Location=new Point(p.X,p.Y);}} } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){}
+        for(int i=0;i<cards.Length;i++){
+            int id=i;var choice=new ToolStripMenuItem(Studio.Names[i]){CheckOnClick=true,Checked=(selectedProviders&(1<<i))!=0};
+            providerView.DropDownItems.Add(choice);
+            choice.Click+=(_,_)=>SetProviderVisible(id,choice.Checked);
+        }
         remainingMode.Checked=remaining;usedMode.Checked=!remaining;
         ShowInTaskbar=taskbar.Checked;
         taskbar.CheckedChanged+=(_,_)=>{ShowInTaskbar=taskbar.Checked;if(taskbar.Checked&&!Visible){WindowState=FormWindowState.Minimized;Show();}UpdateSummary();Save();};
@@ -80,12 +95,72 @@ internal sealed class Dashboard : Form
         timer.Tick+=(_,_)=>_ = LoadMeters(); Shown+=(_,_)=>{timer.Enabled=auto.Checked;UpdateSummary();_ = LoadMeters(bypassInterval:true);};
         KeyDown+=(_,e)=>{if(e.KeyCode==Keys.F5){e.Handled=true;_ = LoadMeters(bypassInterval:true);}};
         UpdateIntervalMenu();
+        UpdateStripStyleMenu();
+    }
+    private void ConfigureStripDesignMenu()
+    {
+        var radius=new ToolStripMenuItem("모서리 반경");
+        foreach(int value in new[]{0,6,12,20})
+        {
+            var item=new ToolStripMenuItem(value.ToString()){Tag=value};
+            item.Click+=(_,_)=>SetStripStyle(strip.Style with { Radius=value });
+            radius.DropDownItems.Add(item);
+        }
+        var borderWidth=new ToolStripMenuItem("테두리 두께");
+        foreach(int value in new[]{0,1,2})
+        {
+            var item=new ToolStripMenuItem(value.ToString()){Tag=value};
+            item.Click+=(_,_)=>SetStripStyle(strip.Style with { BorderWidth=value });
+            borderWidth.DropDownItems.Add(item);
+        }
+        stripDesign.DropDownItems.Add(radius);
+        stripDesign.DropDownItems.Add(borderWidth);
+        stripDesign.DropDownItems.Add(new ToolStripSeparator());
+        stripDesign.DropDownItems.Add("테두리 색...",null,(_,_)=>ChooseStripColor(true));
+        stripDesign.DropDownItems.Add("배경 색...",null,(_,_)=>ChooseStripColor(false));
+        stripDesign.DropDownItems.Add(new ToolStripSeparator());
+        stripDesign.DropDownItems.Add("기본값으로 재설정",null,(_,_)=>ResetStripStyle());
+        stripDesign.DropDownOpening+=(_,_)=>UpdateStripStyleMenu();
+    }
+    private void UpdateStripStyleMenu()
+    {
+        var style=strip.Style;
+        foreach(ToolStripMenuItem item in ((ToolStripMenuItem)stripDesign.DropDownItems[0]).DropDownItems)
+            item.Checked=item.Tag is int value&&value==style.Radius;
+        foreach(ToolStripMenuItem item in ((ToolStripMenuItem)stripDesign.DropDownItems[1]).DropDownItems)
+            item.Checked=item.Tag is int value&&value==style.BorderWidth;
+    }
+    private void ChooseStripColor(bool border)
+    {
+        var style=strip.Style;
+        int rgb=border?style.BorderRgb:style.BackgroundRgb;
+        using var dialog=new ColorDialog{FullOpen=true,Color=Color.FromArgb(255,(rgb>>16)&255,(rgb>>8)&255,rgb&255)};
+        if(dialog.ShowDialog(this)==DialogResult.OK)
+        {
+            int color=(dialog.Color.R<<16)|(dialog.Color.G<<8)|dialog.Color.B;
+            SetStripStyle(border?style with { BorderRgb=color }:style with { BackgroundRgb=color });
+        }
+    }
+    private void SetStripStyle(StripStyle style)
+    {
+        var sanitized=style with { BorderRgb=style.BorderRgb&0xFFFFFF, BackgroundRgb=style.BackgroundRgb&0xFFFFFF };
+        appearance=sanitized;
+        strip.ApplyStyle(sanitized);
+        UpdateStripStyleMenu();
+        Save();
+    }
+    private void ResetStripStyle()
+    {
+        appearance=null;
+        strip.ApplyStyle(new StripStyle());
+        UpdateStripStyleMenu();
+        Save();
     }
     private void SizeLayout()
     {
         float s=DeviceDpi/96f; int D(int x)=>(int)Math.Round(x*s);
-        int width=D(428), gap=D(9), top=D(145), footer=D(54);
-        var active=Enumerable.Range(0,cards.Length).Where(IsConnected).ToArray();
+        int width=D(428), gap=D(7), top=D(75), footer=D(50);
+        var active=Enumerable.Range(0,cards.Length).Where(IsDisplayed).ToArray();
         var heights=active.Select(i=>cards[i].MeasureHeight(width)).ToArray();
         int content=active.Length==0?D(70):heights.Sum()+gap*(active.Length-1);
         int maxHeight=Screen.FromControl(this).WorkingArea.Height-(Height-ClientSize.Height)-D(12);
@@ -94,9 +169,9 @@ internal sealed class Dashboard : Form
         viewport.SuspendLayout();viewport.AutoScrollPosition=Point.Empty;
         ClientSize=new Size(D(476),top+visible+footer);
         viewport.SetBounds(0,top,ClientSize.Width,visible);
-        empty.Text=schedules.Any(schedule=>schedule.IsRefreshing)?"연결된 계정을 확인하고 있습니다.":"표시할 계정이 없습니다. 아래 ‘계정 로그인’을 선택하세요.";
+        empty.Text=selectedProviders==0?"설정 → 보기 설정에서 표시할 서비스를 선택하세요.":schedules.Any(schedule=>schedule.IsRefreshing)?"연결된 계정을 확인하고 있습니다.":"선택한 서비스의 연결 계정이 없습니다. ‘계정 로그인’을 선택하세요.";
         empty.SetBounds(D(24),0,width,D(70));empty.Visible=active.Length==0;
-        for(int i=0;i<cards.Length;i++)cards[i].Visible=IsConnected(i);
+        for(int i=0;i<cards.Length;i++)cards[i].Visible=IsDisplayed(i);
         int y=0;for(int j=0;j<active.Length;j++){cards[active[j]].SetBounds(D(24),y,width,heights[j]);y+=heights[j]+gap;}
         viewport.AutoScrollMinSize=new Size(0,content);
         viewport.ResumeLayout(true);viewport.AutoScrollPosition=new Point(0,scroll);
@@ -120,7 +195,12 @@ internal sealed class Dashboard : Form
         }
         catch(Exception e) when(e is System.ComponentModel.Win32Exception or FileNotFoundException){if(!IsDisposed)MessageBox.Show(this,$"{Studio.Names[id]} 공식 CLI를 실행할 수 없습니다. 설치 상태를 확인하세요.");}
     }
-    private bool IsConnected(int id)=>(connected&(1<<id))!=0;
+    private bool IsDisplayed(int id)=>(connected&selectedProviders&(1<<id))!=0;
+    internal void SetProviderVisible(int id,bool visible){
+        if(visible)selectedProviders|=1<<id;else selectedProviders&=~(1<<id);
+        ((ToolStripMenuItem)providerView.DropDownItems[id]).Checked=visible;
+        UpdateSummary();SizeLayout();Save();
+    }
     private void SetInterval(int id, int minutes)
     {
         schedules[id].SetInterval(minutes, DateTimeOffset.UtcNow);
@@ -136,7 +216,22 @@ internal sealed class Dashboard : Form
                 item.Checked = item.Text == schedules[i].IntervalMinutes + "분";
         }
     }
-    private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Config)!);var loc=WindowState==FormWindowState.Normal?Location:RestoreBounds.Location;File.WriteAllText(Config,JsonSerializer.Serialize(new Pref(pin.Checked,auto.Checked,loc.X,loc.Y,agyPath,taskbar.Checked,connected,schedules[0].IntervalMinutes,schedules[1].IntervalMinutes,schedules[2].IntervalMinutes,schedules[0].RetryAt,schedules[1].RetryAt,schedules[2].RetryAt,remaining)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}}
+    private void PopulateMonitors(ToolStripMenuItem menuItem){
+        while(menuItem.DropDownItems.Count>0)menuItem.DropDownItems[0].Dispose();
+        void Add(string label,string? device){
+            var item=new ToolStripMenuItem(label){Checked=strip.PreferredMonitor==device};
+            item.Click+=(_,_)=>{strip.SelectMonitor(device);Save();};
+            menuItem.DropDownItems.Add(item);
+        }
+        Add("주 모니터 자동 선택",null);
+        menuItem.DropDownItems.Add(new ToolStripSeparator());
+        var target=strip.TargetScreen;
+        foreach(var s in Screen.AllScreens.OrderBy(s=>s.DeviceName)){
+            string name=s.DeviceName.Replace(@"\\.\DISPLAY","모니터 ");
+            Add($"{name} · {s.Bounds.Width}×{s.Bounds.Height}"+(s.Primary?" · 주 모니터":"")+(s.DeviceName==target.DeviceName?" · 표시 위치":""),s.DeviceName);
+        }
+    }
+    private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Config)!);var loc=WindowState==FormWindowState.Normal?Location:RestoreBounds.Location;File.WriteAllText(Config,JsonSerializer.Serialize(new Pref(pin.Checked,auto.Checked,loc.X,loc.Y,agyPath,taskbar.Checked,connected,schedules[0].IntervalMinutes,schedules[1].IntervalMinutes,schedules[2].IntervalMinutes,schedules[0].RetryAt,schedules[1].RetryAt,schedules[2].RetryAt,remaining,selectedProviders,strip.PreferredMonitor,appearance)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}}
     internal void SetViewMode(bool showRemaining){
         remaining=showRemaining;remainingMode.Checked=remaining;usedMode.Checked=!remaining;
         for(int i=0;i<cards.Length;i++)if(readings[i] is Meter m)DisplayReading(i,m);
@@ -144,9 +239,9 @@ internal sealed class Dashboard : Form
     }
     private void DisplayReading(int id,Meter m){cards[id].UpdateData(m.ForDisplay(remaining));tips.SetToolTip(cards[id],cards[id].FullDetail);}
     private void UpdateSummary(){
-        var data=Enumerable.Range(0,cards.Length).Where(IsConnected).Select(i=>(Id:i,Data:cards[i].Data)).ToArray();
+        var data=Enumerable.Range(0,cards.Length).Where(IsDisplayed).Select(i=>(Id:i,Data:cards[i].Data)).ToArray();
         if(taskbar.Checked&&data.Length>0){strip.UpdateMeters(data);if(!strip.Visible)strip.Show();}else strip.Hide();
-        string summary=TaskbarUsage.Summary(data,remaining);
+        string summary=data.Length==0?"표시할 서비스 없음":TaskbarUsage.Summary(data,remaining);
         Text=taskbar.Checked?(remaining?"Orbit · 남은사용량 · ":"Orbit · ")+summary:"Orbit · AI Usage Monitor";
         tray.Text=(remaining?"한도 중 최소 잔여율\n":"한도 중 최대 사용률\n")+summary;
         var old=summaryIcon;summaryIcon=TaskbarUsage.Draw(data,remaining);Icon=summaryIcon;tray.Icon=summaryIcon;old?.Dispose();
@@ -204,12 +299,10 @@ internal sealed class Dashboard : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);var g=e.Graphics;Studio.Prepare(g,ClientSize.Width/476f);
-        Studio.Type(g,"O R B I T     /     S T U D I O",24,15,250,22,11,Studio.Accents[0],"Segoe UI Semibold");
-        Studio.Type(g,"DESKTOP EDITION    /    01",257,15,195,22,10,Studio.Muted,"Consolas",right:true);
-        using var line=new Pen(Studio.Line);g.DrawLine(line,24,46,452,46);Studio.OrbitArt(g);
-        using var titleFont=new Font("Georgia",42,GraphicsUnit.Pixel);using var titleInk=new SolidBrush(Studio.Ink);
-        g.DrawString("Usage Atlas",titleFont,titleInk,new PointF(20,51));
-        Studio.Type(g,"AI 사용량 모니터",25,110,240,25,15,Studio.Muted);
+        Studio.Type(g,"O R B I T",24,9,250,16,10,Studio.Accents[0],"Segoe UI Semibold");
+        Studio.OrbitArt(g);
+        using var titleFont=new Font("Georgia",28,GraphicsUnit.Pixel);using var titleInk=new SolidBrush(Studio.Ink);
+        g.DrawString("Usage Atlas",titleFont,titleInk,new PointF(21,27));
         float footer=ClientSize.Height/(ClientSize.Width/476f)-42;
         using var dot=new SolidBrush(auto.Checked?Studio.Accents[0]:Studio.Muted);g.FillEllipse(dot,25,footer+12,6,6);
         Studio.Type(g,schedules.Any(schedule=>schedule.IsRefreshing)?"사용 기록 조회 중…":updated+(connect.Visible?"":auto.Checked?"   ·   자동":"   ·   수동"),37,footer,connect.Visible?133:242,28,12,Studio.Muted);

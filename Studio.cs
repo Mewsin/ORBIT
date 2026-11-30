@@ -41,7 +41,7 @@ internal static class Studio
     }
     internal static void OrbitArt(Graphics g)
     {
-        var state = g.Save(); g.TranslateTransform(374,101); g.RotateTransform(-24);
+        var state = g.Save(); g.TranslateTransform(411,38); g.ScaleTransform(.53f,.53f); g.RotateTransform(-24);
         using var line = new Pen(Color.FromArgb(74,114,116),.9f); using var faint = new Pen(Color.FromArgb(48,74,80),.8f);
         g.DrawEllipse(faint,-60,-48,120,96); g.DrawEllipse(line,-75,-23,150,46); g.DrawEllipse(faint,-70,-35,140,70); g.RotateTransform(74); g.DrawEllipse(line,-56,-18,112,36);
         using var pearl = new SolidBrush(Accents[0]); g.FillEllipse(pearl,-5,-5,10,10); g.FillEllipse(pearl,39,-15,5,5); g.Restore(state);
@@ -63,15 +63,14 @@ internal sealed class MeterCard : Button
     public void UpdateData(Meter m) { Data=m; AccessibleName=$"{Studio.Names[index]}: {m.Value} {m.Unit}"; AccessibleDescription=FullDetail; Invalidate(); }
     private float Body(Graphics g,bool paint)
     {
-        using var label=new Font("맑은 고딕",15,FontStyle.Bold,GraphicsUnit.Pixel);
+        using var label=new Font("맑은 고딕",13,FontStyle.Bold,GraphicsUnit.Pixel);
         using var note=new Font("맑은 고딕",12,GraphicsUnit.Pixel);
-        using var number=new Font("Segoe UI Semibold",18,GraphicsUnit.Pixel);
+        using var number=new Font("Segoe UI Semibold",15,GraphicsUnit.Pixel);
         using var ink=new SolidBrush(Studio.Ink);
         using var muted=new SolidBrush(Studio.Muted);
         var tint=Studio.Accents[index];
         using var track=new Pen(Studio.Line,2);
-        using var progress=new Pen(tint,2.5f);
-        float y=54;
+        float y=42;
         void Line(string text,Font f,Brush brush,int width,float top,out float height)
         {
             height=(float)Math.Ceiling(g.MeasureString(text,f,width).Height)+2;
@@ -79,13 +78,15 @@ internal sealed class MeterCard : Button
         }
         void Row(string name,string value,double? percent,string detail)
         {
+            var color=Meter.Warning(percent,Data.ShowsRemaining)??tint;
+            using var progress=new Pen(color,2.5f);
             int valueWidth=Math.Clamp((int)Math.Ceiling(g.MeasureString(value,number).Width)+4,40,132);
             Line(name,label,ink,393-valueWidth-8,y,out var lh);
-            if(paint)Studio.Type(g,value,410-valueWidth,y,valueWidth,Math.Max(lh,27),18,tint,"Segoe UI Semibold",right:true);
-            y+=Math.Max(lh,27);
+            if(paint)Studio.Type(g,value,410-valueWidth,y,valueWidth,Math.Max(lh,21),number.Size,color,"Segoe UI Semibold",right:true);
+            y+=Math.Max(lh,21);
             if(!string.IsNullOrWhiteSpace(detail)){Line(detail,note,muted,393,y,out var nh);y+=nh;}
             if(percent is double p && paint){g.DrawLine(track,19,y+4,409,y+4);if(p>0)g.DrawLine(progress,19,y+4,19+390*(float)Math.Clamp(p/100,0,1),y+4);}
-            y+=13;
+            y+=11;
         }
         if(Data.Rows is {Count:>0} rows){foreach(var row in rows)Row(row.Label,FormatPercent(row.Percent),row.Percent,row.Note);}
         else Row(Data.Unit,Data.Value,Data.Percent,Data.Detail);
@@ -102,12 +103,14 @@ internal sealed class MeterCard : Button
         g.Clear(Studio.Ground);using var shape=Studio.Rounded(428,h,14); var tint=Studio.Accents[index];
         using var fill=new LinearGradientBrush(new RectangleF(0,0,428,h), Color.FromArgb(active?42:32,active?53:43,active?60:50), Color.FromArgb(26,34,43), 12f);
         using var edge=new Pen(active?tint:Studio.Line,1); g.FillPath(fill,shape); g.DrawPath(edge,shape);
+        var icon=g.Save();g.TranslateTransform(3,-3);g.ScaleTransform(.84f,.84f);
         using var badge=new SolidBrush(Color.FromArgb(23,tint)); g.FillEllipse(badge,17,16,33,33);
         using var mark=new Pen(tint,1.7f) { StartCap=LineCap.Round,EndCap=LineCap.Round };
         if(index==0) { g.DrawLines(mark,new Point[]{new(25,28),new(30,32),new(25,36)}); g.DrawLine(mark,33,37,40,37); }
         else if(index==1) { for(int i=0;i<10;i++){double a=i*Math.PI/5;g.DrawLine(mark,34,32,34+(float)Math.Cos(a)*9,32+(float)Math.Sin(a)*9);} }
         else { g.DrawBezier(mark,24,37,32,36,32,17,35,27); g.DrawBezier(mark,35,27,37,33,38,36,43,36); }
-        Studio.Type(g,Studio.Names[index],58,12,285,37,21,Studio.Ink,"Segoe UI Semibold");
+        g.Restore(icon);
+        Studio.Type(g,Studio.Names[index],50,8,285,32,16,Studio.Ink,"Segoe UI Semibold");
         Body(g,true);
     }
     protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);Invalidate();}

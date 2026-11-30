@@ -203,7 +203,7 @@ internal static class ClaudeAccountUsage
     {
         if (window.TryGetProperty("resets_at", out var reset) && reset.ValueKind == JsonValueKind.String &&
             DateTimeOffset.TryParse(reset.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var resetsAt))
-            return $"재설정 {resetsAt.LocalDateTime:M/d HH:mm}";
+            return QuotaRow.ResetNote(resetsAt);
         return "재설정 정보 없음";
     }
 

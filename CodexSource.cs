@@ -121,7 +121,7 @@ internal static class CodexSource
         }
 
         rows.Add(new QuotaRow(label, percent, reset is { } time
-            ? $"재설정 {time.LocalDateTime:M/d HH:mm}"
+            ? QuotaRow.ResetNote(time)
             : "재설정 시각 없음"));
     }
 

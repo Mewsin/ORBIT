@@ -144,7 +144,7 @@ internal static class AgyReport
 
     private static string ResetText(string? value) =>
         DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var reset)
-            ? $"재설정 {reset.LocalDateTime:M/d HH:mm}"
+            ? QuotaRow.ResetNote(reset)
             : "재설정 시각 없음";
 
     private static string BucketLabel(Bucket bucket) => bucket.Window?.ToLowerInvariant() switch

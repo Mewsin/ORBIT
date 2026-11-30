@@ -16,8 +16,8 @@ internal static class TaskbarUsage
         else{
             int width=(26-(data.Count-1)*2)/data.Count;
             for(int i=0;i<data.Count;i++){
-                var provider=data[i];int x=3+i*(width+2);g.FillRectangle(track,x,3,width,26);using var color=new SolidBrush(Studio.Accents[provider.Id]);
-                if(Limiting(provider.Data,remaining) is double p){int height=Math.Clamp((int)Math.Round(p*.25)+1,1,26);g.FillRectangle(color,x,29-height,width,height);}
+                var provider=data[i];int x=3+i*(width+2);g.FillRectangle(track,x,3,width,26);
+                if(Limiting(provider.Data,remaining) is double p){using var color=new SolidBrush(Meter.Warning(p,remaining)??Studio.Accents[provider.Id]);int height=Math.Clamp((int)Math.Round(p*.25)+1,1,26);g.FillRectangle(color,x,29-height,width,height);}
                 else{g.FillRectangle(Brushes.Gray,x,15,width,2);}
             }
         }

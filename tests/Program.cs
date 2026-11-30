@@ -15,6 +15,7 @@ internal static class Checks
     {
         ScheduleChecks.Run();
         RetryChecks.Run();
+        Check(QuotaRow.ResetNote(new DateTimeOffset(new DateTime(2027,3,8,7,5,0,DateTimeKind.Local)))=="재설정 03/08 07:05","reset date uses two digits and a literal slash");
         var claude = ClaudeAccountUsage.Parse("""
             {"five_hour":{"utilization":11,"resets_at":"2026-12-01T04:00:00Z"},"seven_day":{"utilization":42,"resets_at":"2026-12-06T04:00:00Z"},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":67,"resets_at":"2026-12-06T04:00:00Z","scope":{"model":{"id":"fable","display_name":"Fable"}}},{"kind":"weekly_scoped","group":"weekly","percent":false,"scope":{"model":{"display_name":"Invalid"}}}]}
             """);
@@ -50,6 +51,26 @@ internal static class Checks
 
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
+        foreach(var (left,expected) in new (double,Color?)[]{(21,null),(20,Color.Orange),(10.1,Color.Orange),(10,Color.OrangeRed),(5,Color.OrangeRed),(4.99,Color.Red),(0,Color.Red)})
+            Check(Meter.Warning(left,true)==expected && Meter.Warning(100-left,false)==expected,$"quota warnings agree in both modes at {left}% remaining");
+        Check(Meter.Warning(null,false)==null,"unknown usage has no threshold warning");
+        using(var strip=new UsageStrip(()=>{})){
+            strip.UpdateMeters([(0,new Meter("50%","주간","",50))]);
+            strip.ApplyStyle(new StripStyle(20,2,0xff00ff,0x102030));
+            Check(strip.Region!=null&&!strip.Region.IsVisible(0,0)&&strip.Region.IsVisible(strip.Width/2,strip.Height/2),"rounded window clips physical corners");
+            using(var pixels=new Bitmap(strip.Width,strip.Height)){
+                strip.DrawToBitmap(pixels,strip.ClientRectangle);
+                Check(Enumerable.Range(0,pixels.Height).Any(y=>pixels.GetPixel(pixels.Width/2,y).ToArgb()==Color.Magenta.ToArgb()),"custom outline color renders");
+            }
+            strip.ApplyStyle(new StripStyle(0,0));
+            Check(strip.Region==null,"square mode clears rounded region");
+            foreach(var screen in Screen.AllScreens){
+                strip.SelectMonitor(screen.DeviceName);
+                Check(screen.Bounds.Contains(strip.Bounds),$"strip placed on {screen.DeviceName} (primary={screen.Primary})");
+            }
+            strip.SelectMonitor("disconnected-device");
+            Check(Screen.PrimaryScreen!.Bounds.Contains(strip.Bounds),"disconnected target falls back to primary");
+        }
         using var profile= new TemporaryProfile();
         using var form = new Dashboard(profile.File);
         form.CreateControl();
@@ -72,6 +93,13 @@ internal static class Checks
         using(var restored=new Dashboard(profile.File)){restored.ApplyReading(1,unknown,null);Check(restored.Text.Contains("Claude"),"connection survives restart during outage");}
         form.ApplyReading(0,new Meter("8%","주간","계정",8),true);
         Check(form.Height>singleHeight&&form.Text.Contains("Codex"),"second connection adds a dashboard card");
+        form.SetProviderVisible(0,false);
+        Check(!form.Text.Contains("Codex")&&form.Text.Contains("Claude"),"hide Codex without disconnecting");
+        using(var restored=new Dashboard(profile.File)){restored.ApplyReading(0,new Meter("11%","주간","계정",11),true);Check(!restored.Text.Contains("Codex"),"hidden provider stays hidden after restart and refresh");}
+        form.SetProviderVisible(1,false);form.SetProviderVisible(2,false);
+        Check(form.Text.Contains("표시할 서비스 없음"),"empty selection shows no services");
+        form.SetProviderVisible(0,true);
+        Check(form.Text.Contains("Codex")&&!form.Text.Contains("Claude"),"restore hidden connected provider without another login");
         form.ApplyReading(1,unknown,false);form.ApplyReading(0,unknown,false);
         Check(!form.Text.Contains("Claude")&&!form.Text.Contains("Codex"),"confirmed logout removes providers");
 

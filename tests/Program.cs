@@ -1,0 +1,76 @@
+using System.Text.Json;
+using Orbit;
+
+internal static class Checks
+{
+    static void Check(bool passed, string name)
+    {
+        if (!passed)
+            throw new InvalidOperationException(name);
+        Console.WriteLine("PASS " + name);
+    }
+
+    [STAThread]
+    static void Main()
+    {
+        var claude = ClaudeAccountUsage.Parse("""
+            {"five_hour":{"utilization":11,"resets_at":"2026-12-01T04:00:00Z"},"seven_day":{"utilization":42,"resets_at":"2026-12-06T04:00:00Z"},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":67,"resets_at":"2026-12-06T04:00:00Z","scope":{"model":{"id":"fable","display_name":"Fable"}}},{"kind":"weekly_scoped","group":"weekly","percent":false,"scope":{"model":{"display_name":"Invalid"}}}]}
+            """);
+        Check(claude?.Rows is { Count: 3 } claudeRows &&
+              claudeRows[2].Label.Contains("Fable") &&
+              claudeRows.Select(row => row.Percent).SequenceEqual(new double?[] { 11, 42, 67 }),
+            "parse Claude OAuth usage response");
+        Check(ClaudeAccountUsage.Parse("{}") is null, "reject Claude response without authenticated usage");
+
+        var agy = AgyReport.Parse("""
+            {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Model","buckets":[{"name":"Daily","window":"daily","enabled":true,"remaining_fraction":0.75,"reset_time":"2026-12-01T04:00:00Z"},{"name":"Weekly","window":"weekly","enabled":true,"remaining_fraction":0.25,"reset_time":"2026-12-06T04:00:00Z"}]}]}}}
+            """);
+        Check(agy?.Percent == 75 && agy.Detail.Contains("주간"), "parse Antigravity usage response");
+        Check(agy?.Rows?.Select(row => row.Percent).SequenceEqual(new double?[] { 25, 75 }) == true,
+            "retain Antigravity quota windows");
+        Check(AgyReport.Parse("[]") is null, "reject missing Antigravity CLI response");
+
+        using var codexDocument = JsonDocument.Parse("""
+            {"rateLimitsByLimitId":{"codex":{"limitName":"Codex","primary":{"usedPercent":37,"windowDurationMins":300,"resetsAt":1796097600},"secondary":{"usedPercent":62,"windowDurationMins":10080,"resetsAt":1796702400}}}}
+            """);
+        var codex = CodexSource.Parse(codexDocument.RootElement);
+        Check(codex.Percent == 37 && codex.Detail == "Codex ChatGPT 계정 실시간 사용량", "parse Codex account rate limits response");
+        Check(codex.Rows?.Select(row => row.Percent).SequenceEqual(new double?[] { 37, 62 }) == true,
+            "retain Codex primary and secondary windows");
+        using var missingCodexDocument = JsonDocument.Parse("{}");
+        Check(CodexSource.Parse(missingCodexDocument.RootElement).Percent is null,
+            "report missing Codex CLI or account usage without login attempt");
+
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        using var form = new Dashboard();
+        form.CreateControl();
+        using var image = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size));
+        var cards = form.Controls.OfType<Panel>().Single().Controls.OfType<MeterCard>().ToArray();
+        Check(cards.Length == 3, "dashboard renders three scrollable service cards");
+
+        using var card = new MeterCard(2);
+        card.UpdateData(agy!);
+        foreach (var width in new[] { 428, 535, 642 })
+        {
+            card.Size = new Size(width, card.MeasureHeight(width));
+            using var bitmap = new Bitmap(card.Width, card.Height);
+            card.DrawToBitmap(bitmap, card.ClientRectangle);
+            var rails = Enumerable.Range(0, card.Height).Where(y =>
+            {
+                var filled = bitmap.GetPixel(width / 7, y);
+                var empty = bitmap.GetPixel(width * 9 / 10, y);
+                return filled.B > 210 && empty.B < 100;
+            }).ToList();
+            Check(rails.Count > 1 && rails.Max() - rails.Min() > 30, $"both quota bars visible at width {width}");
+        }
+
+        var shortHeight = card.MeasureHeight(428);
+        card.UpdateData(agy! with
+        {
+            Rows = [new QuotaRow(new string('한', 140), 25, new string('글', 200)), agy.Rows![1]]
+        });
+        Check(card.MeasureHeight(428) > shortHeight + 65, "long labels and reset notes wrap and grow card");
+    }
+}

@@ -1,0 +1,9 @@
+.gjc/
+[Bb]in/
+[Oo]bj/
+.vs/
+dist/
+artifacts/
+*.user
+*.suo
+.env*

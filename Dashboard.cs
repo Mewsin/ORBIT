@@ -42,7 +42,7 @@ internal sealed class Dashboard : Form
     public Dashboard(string? configPath=null)
     {
         Config=configPath??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OrbitWidget","window.json");
-        strip=new UsageStrip(Restore);
+        strip=new UsageStrip(Restore,()=>_ = LoadMeters(bypassInterval:true));
         Text="Orbit  ·  AI Usage Monitor"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor=Studio.Ground; DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.None; FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false; StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(476,556); Font=new Font("맑은 고딕",9); KeyPreview=true;

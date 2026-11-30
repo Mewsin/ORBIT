@@ -28,6 +28,8 @@ Use **작업표시줄 디자인** in Settings to customize the strip's corner ra
 
 Warnings follow quota **remaining**, in either view: orange at ≤20%, orange-red at ≤10%, and red below 5%.
 
+Left-click the taskbar strip to open the dashboard, or right-click and select **새로고침** (Refresh) to refresh without opening it. Rate-limit cooldowns still apply.
+
 <details open>
 <summary><strong>Dashboard preview</strong></summary>
 

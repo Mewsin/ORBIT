@@ -54,7 +54,10 @@ internal static class Checks
         foreach(var (left,expected) in new (double,Color?)[]{(21,null),(20,Color.Orange),(10.1,Color.Orange),(10,Color.OrangeRed),(5,Color.OrangeRed),(4.99,Color.Red),(0,Color.Red)})
             Check(Meter.Warning(left,true)==expected && Meter.Warning(100-left,false)==expected,$"quota warnings agree in both modes at {left}% remaining");
         Check(Meter.Warning(null,false)==null,"unknown usage has no threshold warning");
-        using(var strip=new UsageStrip(()=>{})){
+        int opened=0,refreshed=0;
+        using(var strip=new UsageStrip(()=>opened++,()=>refreshed++)){
+            ((ToolStripMenuItem)strip.ContextMenuStrip!.Items.Cast<ToolStripItem>().Single(i=>i.Text=="새로고침")).PerformClick();
+            Check(refreshed==1 && opened==0,"strip refresh action does not open the dashboard");
             strip.UpdateMeters([(0,new Meter("50%","주간","",50))]);
             strip.ApplyStyle(new StripStyle(20,2,0xff00ff,0x102030));
             Check(strip.Region!=null&&!strip.Region.IsVisible(0,0)&&strip.Region.IsVisible(strip.Width/2,strip.Height/2),"rounded window clips physical corners");

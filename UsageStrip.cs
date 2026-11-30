@@ -45,14 +45,27 @@ internal sealed class UsageStrip : Form
     readonly StringFormat right=new(){Alignment=StringAlignment.Far,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap};
     readonly StringFormat modelFormat=new(){Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap};
     float naturalWidth;
+    private readonly Bitmap refreshIcon=CreateRefreshIcon();
+    private static Bitmap CreateRefreshIcon()
+    {
+        var icon=new Bitmap(32,32);
+        using var g=Graphics.FromImage(icon);
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var pen=new Pen(Studio.Accents[0],3f){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round,LineJoin=System.Drawing.Drawing2D.LineJoin.Round};
+        g.DrawArc(pen,6,6,20,20,25,300);
+        g.DrawLines(pen,new Point[]{new(24,4),new(24,11),new(17,11)});
+        return icon;
+    }
     protected override bool ShowWithoutActivation=>true;
     protected override CreateParams CreateParams {get {var cp=base.CreateParams;cp.ExStyle|=0x08000000|0x80;return cp;}}
-    internal UsageStrip(Action open)
+    internal UsageStrip(Action open, Action refresh)
     {
         Text="Orbit · 작업표시줄 요약";AutoScaleMode=AutoScaleMode.None;FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;BackColor=Studio.Ground;Cursor=Cursors.Hand;DoubleBuffered=true;
         for(int i=0;i<3;i++)for(int r=0;r<2;r++)rows[i,r]=[];
         SizeChanged+=(_,_)=>UpdateShape();DpiChanged+=(_,_)=>UpdateShape();UpdateShape();
-        Click+=(_,_)=>open();placement.Tick+=(_,_)=>PositionStrip();
+        ContextMenuStrip=new ContextMenuStrip{Renderer=new ToolStripProfessionalRenderer(new Studio.MenuPalette()){RoundedEdges=false},ForeColor=Studio.Ink};
+        ContextMenuStrip.Items.Add("새로고침",refreshIcon,(_,_)=>refresh());
+        MouseClick+=(_,e)=>{if(e.Button==MouseButtons.Left)open();};placement.Tick+=(_,_)=>PositionStrip();
         stacking.Tick+=(_,_)=>RestoreAboveTaskbar();
         VisibleChanged+=(_,_)=>stacking.Enabled=placement.Enabled=Visible;
     }
@@ -170,5 +183,5 @@ internal sealed class UsageStrip : Form
             }x+=groupWidths[i];
         }
     }
-    protected override void Dispose(bool disposing){if(disposing){stacking.Dispose();placement.Dispose();metricFont.Dispose();right.Dispose();modelFormat.Dispose();}base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){ContextMenuStrip?.Dispose();refreshIcon.Dispose();stacking.Dispose();placement.Dispose();metricFont.Dispose();right.Dispose();modelFormat.Dispose();}base.Dispose(disposing);}
 }

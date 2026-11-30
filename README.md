@@ -2,7 +2,7 @@
 
 # ORBIT · AI 사용량 위젯
 
-**다음 한도까지 얼마나 남았는지, 작업표시줄에서 확인하세요.** ORBIT은 로그인한 Codex, Claude Code, Antigravity 계정의 한도를 읽어 오는 Windows 위젯입니다. 막대와 퍼센트는 **이미 사용한 비율**입니다. 전체 주간 한도와 Fable 주간 한도처럼 서로 다른 한도를 합산하지 않습니다.
+**다음 한도까지 얼마나 남았는지, 작업표시줄에서 확인하세요.** ORBIT은 로그인한 Codex, Claude Code, Antigravity 계정의 한도를 읽어 오는 Windows 위젯입니다. **설정 → 보기 모드**에서 **사용량**(기본) 또는 **남은사용량**을 선택하면 막대와 퍼센트가 함께 바뀝니다. 서로 다른 한도는 합산하지 않습니다.
 
 [**Windows x64 다운로드 ↗**](https://github.com/Mewsin/ORBIT/releases/latest) · [소스 빌드](#소스-빌드) · [라이선스](LICENSE)
 

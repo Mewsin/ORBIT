@@ -2,7 +2,7 @@
 
 # ORBIT · タスクバーで見る AI 利用状況
 
-Codex、Claude Code、Antigravity の利用枠を、Windows のタスクバーに並べて表示します。バーが示すのは残量ではなく **使用済みの割合**です。アカウント全体の週間枠と、Fable などのモデル別週間枠を混同せずに確認できます。
+Codex、Claude Code、Antigravity の利用枠を Windows のタスクバーに並べて表示します。**설정 → 보기 모드**（設定 → 表示モード）で **사용량**（使用率、初期値）と **남은사용량**（残りの割合）を切り替えられます。週間枠とモデル別の枠は個別に表示されます。
 
 [**Windows x64 版をダウンロード ↗**](https://github.com/Mewsin/ORBIT/releases/latest) · [ソースから実行](#ソースから実行) · [ライセンス](LICENSE)
 

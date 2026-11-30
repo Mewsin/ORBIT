@@ -2,7 +2,7 @@
 
 # ORBIT · Windows 任务栏 AI 用量监视器
 
-不用逐个打开账户页面，就能看到 Codex、Claude Code 和 Antigravity 的用量。进度条表示**已用额度**，不是剩余额度。账户周限额与 Fable 等模型的专属周限额分开显示。
+不用逐个打开账户页面，就能看到 Codex、Claude Code 和 Antigravity 的用量。在 **설정 → 보기 모드**（设置 → 显示模式）中可选择 **사용량**（已用，默认）或 **남은사용량**（剩余），百分比和进度条会同步切换。各项额度分别显示。
 
 [**下载 Windows x64 版 ↗**](https://github.com/Mewsin/ORBIT/releases/latest) · [从源码运行](#从源码运行) · [许可证](LICENSE)
 

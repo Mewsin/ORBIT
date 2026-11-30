@@ -2,7 +2,7 @@
 
 # ORBIT · AI usage for the Windows taskbar
 
-See which limit you're approaching without opening three account pages. ORBIT shows **quota used**, not quota remaining. A weekly account limit and a model-specific limit are separate bars, even when both reset on the same day.
+See which limit you're approaching without opening three account pages. Under **설정 → 보기 모드** (Settings → View mode), choose **사용량** (used, default) or **남은사용량** (remaining) for bars and percentages. Each quota window has its own bar.
 
 [**Download for Windows x64 ↗**](https://github.com/Mewsin/ORBIT/releases/latest) · [Build from source](#build-from-source) · [License](LICENSE)
 

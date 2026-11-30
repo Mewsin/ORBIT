@@ -54,6 +54,11 @@ internal static class Checks
         var unknown=new Meter("—","조회 불가","네트워크 오류");
         form.ApplyReading(1,new Meter("42%","주간","계정",42),true);
         Check(form.Text.Contains("Claude")&&!form.Text.Contains("Codex")&&!form.Text.Contains("Antigravity"),"only connected Claude appears in summary");
+        form.ApplyReading(1,new Meter("20%","주간","계정",20,[new("주간",20,""),new("Fable",75,""),new("미확인",null,"")]),true);
+        form.SetViewMode(true);
+        Check(cards[1].Data.Rows!.Select(r=>r.Percent).SequenceEqual(new double?[]{80,25,null}) && form.Text.Contains("25%"),"remaining rows preserve unknown and summarize most limited quota");
+        using(var reopened=new Dashboard(profile.File)){reopened.ApplyReading(1,new Meter("100%","주간","계정",100),true);Check(reopened.Text.Contains("남은사용량")&&reopened.Text.EndsWith(" 0%"),"reopened dashboard remembers remaining mode");}
+        form.SetViewMode(false);Check(cards[1].Data.Rows![0].Percent==20&&form.Text.Contains("75%"),"switch back to original usage without refetch");
         int singleHeight=form.Height;
         form.ApplyReading(0,unknown,null);
         Check(form.Height==singleHeight,"unconfirmed provider adds no dashboard space");

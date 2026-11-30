@@ -21,9 +21,12 @@ internal sealed class Dashboard : Form
     private readonly ToolStripMenuItem taskbar=new("작업표시줄에 표시"){CheckOnClick=true,Checked=true};
     private Icon? summaryIcon;
     private readonly UsageStrip strip;
+    private readonly Meter?[] readings=new Meter?[3];
+    private readonly ToolStripMenuItem usedMode=new("사용량"), remainingMode=new("남은사용량");
+    private bool remaining;
     private sealed record Pref(bool Pin, bool Auto, int X, int Y, string? AgyPath = null, bool Taskbar = true, int Connected=0,
         int CodexInterval=1, int ClaudeInterval=3, int AgyInterval=1, DateTimeOffset? CodexRetryAt=null,
-        DateTimeOffset? ClaudeRetryAt=null, DateTimeOffset? AgyRetryAt=null);
+        DateTimeOffset? ClaudeRetryAt=null, DateTimeOffset? AgyRetryAt=null,bool Remaining=false);
     private ProviderSchedule[] schedules =
     [
         new ProviderSchedule(1), new ProviderSchedule(3), new ProviderSchedule(1)
@@ -49,6 +52,8 @@ internal sealed class Dashboard : Form
         menu.Renderer=new ToolStripProfessionalRenderer(new Studio.MenuPalette()){RoundedEdges=false};
         menu.ForeColor=Studio.Ink;
         menu.Items.Add("위젯 열기",null,(_,_)=>Restore()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(pin);menu.Items.Add(auto);
+        var mode=new ToolStripMenuItem("보기 모드");mode.DropDownItems.AddRange(new ToolStripItem[]{remainingMode,usedMode});menu.Items.Add(mode);
+        remainingMode.Click+=(_,_)=>SetViewMode(true);usedMode.Click+=(_,_)=>SetViewMode(false);
         for (int i = 0; i < cards.Length; i++)
         {
             int id = i;
@@ -67,7 +72,8 @@ internal sealed class Dashboard : Form
         accounts.Renderer=menu.Renderer;accounts.ForeColor=Studio.Ink;
         menu.Items.Add("트레이로 숨기기",null,(_,_)=>Hide()); menu.Items.Add("종료",null,(_,_)=>{exitRequested=true;Close();});
         tray=new NotifyIcon { Icon=Icon,Text="Orbit · AI 사용량",ContextMenuStrip=menu,Visible=true }; tray.DoubleClick+=(_,_)=>Restore();
-        try { var p=JsonSerializer.Deserialize<Pref>(File.ReadAllText(Config)); if(p!=null){connected=p.Connected&7;schedules=[new ProviderSchedule(p.CodexInterval,p.CodexRetryAt),new ProviderSchedule(p.ClaudeInterval,p.ClaudeRetryAt),new ProviderSchedule(p.AgyInterval,p.AgyRetryAt)];taskbar.Checked=p.Taskbar;agyPath=p.AgyPath;if(agyPath!=null)Environment.SetEnvironmentVariable("ANTIGRAVITY_CLI_PATH",agyPath);TopMost=pin.Checked=p.Pin;auto.Checked=p.Auto;if(Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Rectangle(p.X,p.Y,120,80)))){StartPosition=FormStartPosition.Manual;Location=new Point(p.X,p.Y);}} } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) { }
+        try { var p=JsonSerializer.Deserialize<Pref>(File.ReadAllText(Config)); if(p!=null){remaining=p.Remaining;connected=p.Connected&7;schedules=[new ProviderSchedule(p.CodexInterval,p.CodexRetryAt),new ProviderSchedule(p.ClaudeInterval,p.ClaudeRetryAt),new ProviderSchedule(p.AgyInterval,p.AgyRetryAt)];taskbar.Checked=p.Taskbar;agyPath=p.AgyPath;if(agyPath!=null)Environment.SetEnvironmentVariable("ANTIGRAVITY_CLI_PATH",agyPath);TopMost=pin.Checked=p.Pin;auto.Checked=p.Auto;if(Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Rectangle(p.X,p.Y,120,80)))){StartPosition=FormStartPosition.Manual;Location=new Point(p.X,p.Y);}} } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException) { }
+        remainingMode.Checked=remaining;usedMode.Checked=!remaining;
         ShowInTaskbar=taskbar.Checked;
         taskbar.CheckedChanged+=(_,_)=>{ShowInTaskbar=taskbar.Checked;if(taskbar.Checked&&!Visible){WindowState=FormWindowState.Minimized;Show();}UpdateSummary();Save();};
         pin.CheckedChanged+=(_,_)=>{TopMost=pin.Checked;Save();};auto.CheckedChanged+=(_,_)=>{timer.Enabled=auto.Checked;Invalidate();Save();};
@@ -130,14 +136,20 @@ internal sealed class Dashboard : Form
                 item.Checked = item.Text == schedules[i].IntervalMinutes + "분";
         }
     }
-    private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Config)!);var loc=WindowState==FormWindowState.Normal?Location:RestoreBounds.Location;File.WriteAllText(Config,JsonSerializer.Serialize(new Pref(pin.Checked,auto.Checked,loc.X,loc.Y,agyPath,taskbar.Checked,connected,schedules[0].IntervalMinutes,schedules[1].IntervalMinutes,schedules[2].IntervalMinutes,schedules[0].RetryAt,schedules[1].RetryAt,schedules[2].RetryAt)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}}
+    private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Config)!);var loc=WindowState==FormWindowState.Normal?Location:RestoreBounds.Location;File.WriteAllText(Config,JsonSerializer.Serialize(new Pref(pin.Checked,auto.Checked,loc.X,loc.Y,agyPath,taskbar.Checked,connected,schedules[0].IntervalMinutes,schedules[1].IntervalMinutes,schedules[2].IntervalMinutes,schedules[0].RetryAt,schedules[1].RetryAt,schedules[2].RetryAt,remaining)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}}
+    internal void SetViewMode(bool showRemaining){
+        remaining=showRemaining;remainingMode.Checked=remaining;usedMode.Checked=!remaining;
+        for(int i=0;i<cards.Length;i++)if(readings[i] is Meter m)DisplayReading(i,m);
+        UpdateSummary();SizeLayout();Save();
+    }
+    private void DisplayReading(int id,Meter m){cards[id].UpdateData(m.ForDisplay(remaining));tips.SetToolTip(cards[id],cards[id].FullDetail);}
     private void UpdateSummary(){
         var data=Enumerable.Range(0,cards.Length).Where(IsConnected).Select(i=>(Id:i,Data:cards[i].Data)).ToArray();
         if(taskbar.Checked&&data.Length>0){strip.UpdateMeters(data);if(!strip.Visible)strip.Show();}else strip.Hide();
-        string summary=TaskbarUsage.Summary(data);
-        Text=taskbar.Checked?"Orbit · "+summary:"Orbit · AI Usage Monitor";
-        tray.Text="한도 중 최대 사용률\n"+summary;
-        var old=summaryIcon;summaryIcon=TaskbarUsage.Draw(data);Icon=summaryIcon;tray.Icon=summaryIcon;old?.Dispose();
+        string summary=TaskbarUsage.Summary(data,remaining);
+        Text=taskbar.Checked?(remaining?"Orbit · 남은사용량 · ":"Orbit · ")+summary:"Orbit · AI Usage Monitor";
+        tray.Text=(remaining?"한도 중 최소 잔여율\n":"한도 중 최대 사용률\n")+summary;
+        var old=summaryIcon;summaryIcon=TaskbarUsage.Draw(data,remaining);Icon=summaryIcon;tray.Icon=summaryIcon;old?.Dispose();
     }
     private async Task LoadMeters(bool bypassInterval=false, int? only=null)
     {
@@ -174,7 +186,7 @@ internal sealed class Dashboard : Form
         item.Text=Studio.Names[id]+" · "+(signedIn switch {true=>"로그인됨",false=>"로그인 필요",null=>"로그인 확인 불가"});
         item.ToolTipText=item.Checked?"클릭하면 다시 로그인합니다.":"클릭하면 공식 로그인 창을 엽니다.";
         if(signedIn==true && meter.Rows is not {Count:>0} && meter.Percent==null)meter=meter with{Unit="로그인됨 · 사용량 조회 불가"};
-        cards[id].UpdateData(meter);tips.SetToolTip(cards[id],cards[id].FullDetail);UpdateSummary();SizeLayout();
+        readings[id]=meter;DisplayReading(id,meter);UpdateSummary();SizeLayout();
     }
     private void ShowDetail(int i)
     {

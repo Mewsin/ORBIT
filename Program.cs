@@ -28,9 +28,14 @@ internal sealed record Meter(string Value, string Unit, string Detail, double? P
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static int Main(string[] args)
     {
+        if(args is ["--install-claude-statusline"]){
+            try{ClaudeLiveBridge.Install();return 0;}
+            catch(Exception e){Console.Error.WriteLine(e.Message);return 1;}
+        }
         ApplicationConfiguration.Initialize();
         Application.Run(new Dashboard());
+        return 0;
     }
 }

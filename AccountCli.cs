@@ -19,6 +19,11 @@ internal static class AccountCli
             foreach(string prefix in new[]{Path.Combine(dir,"node_modules","@openai","codex","node_modules","@openai"),Path.Combine(dir,"node_modules","@openai")})
                 foreach(string sub in new[]{"bin","codex"}){var nested=Path.Combine(prefix,"codex-win32-"+arch,"vendor",triple,sub,name);if(File.Exists(nested))return nested;}
         }
+        if(provider==0 && RuntimeInformation.OSArchitecture==Architecture.X64)
+        {
+            string bundled=Path.Combine(AppContext.BaseDirectory,"tools","codex","codex.exe");
+            if(File.Exists(bundled))return bundled;
+        }
         return null;
     }
     internal static bool? ClaudeLoginStatus()

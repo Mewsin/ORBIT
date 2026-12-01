@@ -15,6 +15,8 @@ internal static class Checks
     {
         ScheduleChecks.Run();
         RetryChecks.Run();
+        LiveChecks.Run();
+        WebChecks.Run();
         Check(QuotaRow.ResetNote(new DateTimeOffset(new DateTime(2027,3,8,7,5,0,DateTimeKind.Local)))=="재설정 03/08 07:05","reset date uses two digits and a literal slash");
         var claude = ClaudeAccountUsage.Parse("""
             {"five_hour":{"utilization":11,"resets_at":"2026-12-01T04:00:00Z"},"seven_day":{"utilization":42,"resets_at":"2026-12-06T04:00:00Z"},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":67,"resets_at":"2026-12-06T04:00:00Z","scope":{"model":{"id":"fable","display_name":"Fable"}}},{"kind":"weekly_scoped","group":"weekly","percent":false,"scope":{"model":{"display_name":"Invalid"}}}]}
@@ -39,8 +41,8 @@ internal static class Checks
         }
 
         using var codexDocument = JsonDocument.Parse("""
-            {"rateLimitsByLimitId":{"codex":{"limitName":"Codex","primary":{"usedPercent":37,"windowDurationMins":300,"resetsAt":1796097600},"secondary":{"usedPercent":62,"windowDurationMins":10080,"resetsAt":1796702400}}}}
-            """);
+            {"rateLimitsByLimitId":{"codex":{"limitName":"Codex","primary":{"usedPercent":37,"windowDurationMins":300,"resetsAt":RESET},"secondary":{"usedPercent":62,"windowDurationMins":10080,"resetsAt":RESET}}}}
+            """.Replace("RESET",DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
         var codex = CodexSource.Parse(codexDocument.RootElement);
         Check(codex.Percent == 37 && codex.Detail == "Codex ChatGPT 계정 실시간 사용량", "parse Codex account rate limits response");
         Check(codex.Rows?.Select(row => row.Percent).SequenceEqual(new double?[] { 37, 62 }) == true,

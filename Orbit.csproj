@@ -8,12 +8,19 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>Orbit.ico</ApplicationIcon>
     <AssemblyTitle>Orbit · AI Usage Monitor</AssemblyTitle>
-    <Version>1.3.1</Version>
+    <Version>1.4.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3065.39" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <Compile Remove="tests/**/*.cs" />
     <InternalsVisibleTo Include="Orbit.Checks" />
-
+    <None Update="scripts/Orbit-ClaudeStatus.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="BundleCodexForBuild" BeforeTargets="CopyFilesToOutputDirectory">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\build\BundleCodex.ps1&quot; -Destination &quot;$(OutDir)tools\codex&quot;" />
+  </Target>
+  <Target Name="BundleCodexForPublish" AfterTargets="Publish" Condition="'$(PublishDir)' != ''">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\build\BundleCodex.ps1&quot; -Destination &quot;$(PublishDir)tools\codex&quot;" />
+  </Target>
 </Project>

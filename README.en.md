@@ -11,7 +11,7 @@ See which limit you're approaching without opening three account pages. Under **
 ### Get started
 
 1. Download the Windows x64 ZIP from Releases, extract the entire archive, and run `Orbit.exe`. The .NET runtime is included.
-2. Install the official CLI for each service you use. ORBIT uses existing sign-ins. To sign in or switch accounts, open **계정 로그인** (Account login) and select a provider. The app interface is in Korean.
+2. Windows x64 builds include the official Codex executable. Choose **계정 로그인 → Codex** to sign in without installing Codex or Node.js separately. Claude Code and Antigravity (`agy`) use their own installed CLIs. The app interface is in Korean.
 3. Enable **설정 → 작업표시줄에 표시** (Settings → Show in taskbar). Under **작업표시줄 모니터**, choose a display or follow the primary monitor. The menu identifies the primary and target displays. Without a suitable taskbar gap, the strip sits at the bottom of the target work area.
 
 | Provider | What you see |
@@ -29,6 +29,8 @@ Use **작업표시줄 디자인** in Settings to customize the strip's corner ra
 Warnings follow quota **remaining**, in either view: orange at ≤20%, orange-red at ≤10%, and red below 5%.
 
 Left-click the taskbar strip to open the dashboard, or right-click and select **새로고침** (Refresh) to refresh without opening it. Rate-limit cooldowns still apply.
+
+**Claude web fallback:** Use **계정 로그인 → Claude 웹 계정 연결** to sign in to the same Claude account in ORBIT's isolated web session. During an API rate-limit cooldown, ORBIT can read usage from that session without copying cookies from your browser.
 
 <details open>
 <summary><strong>Dashboard preview</strong></summary>

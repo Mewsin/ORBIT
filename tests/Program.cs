@@ -17,6 +17,20 @@ internal static class Checks
         RetryChecks.Run();
         LiveChecks.Run();
         WebChecks.Run();
+        string testKey=@"Software\OrbitTests-"+Guid.NewGuid().ToString("N");
+        try{
+            var path=Path.Combine(Path.GetTempPath(),"테스트 폴더","Orbit.exe");
+            var startup=new WindowsStartup(path,testKey);
+            startup.SetEnabled(true);
+            using(var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(testKey,true)){
+                Check(k?.GetValue("ORBIT") as string==$"\"{path}\"","startup registers quoted absolute path");
+                k!.SetValue("Other","unchanged");
+            }
+            Check(new WindowsStartup(path,testKey).IsEnabled(),"startup registration survives reopening");
+            startup.SetEnabled(false);
+            using var read=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(testKey);
+            Check(!startup.IsEnabled()&&Equals(read?.GetValue("Other"),"unchanged"),"disable removes only ORBIT startup entry");
+        }finally{Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(testKey,false);}
         Check(QuotaRow.ResetNote(new DateTimeOffset(new DateTime(2027,3,8,7,5,0,DateTimeKind.Local)))=="재설정 03/08 07:05","reset date uses two digits and a literal slash");
         var claude = ClaudeAccountUsage.Parse("""
             {"five_hour":{"utilization":11,"resets_at":"2026-12-01T04:00:00Z"},"seven_day":{"utilization":42,"resets_at":"2026-12-06T04:00:00Z"},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":67,"resets_at":"2026-12-06T04:00:00Z","scope":{"model":{"id":"fable","display_name":"Fable"}}},{"kind":"weekly_scoped","group":"weekly","percent":false,"scope":{"model":{"display_name":"Invalid"}}}]}

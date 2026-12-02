@@ -69,6 +69,19 @@ internal sealed class Dashboard : Form
         menu.Renderer=new ToolStripProfessionalRenderer(new Studio.MenuPalette()){RoundedEdges=false};
         menu.ForeColor=Studio.Ink;
         menu.Items.Add("위젯 열기",null,(_,_)=>Restore()); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(pin);menu.Items.Add(auto);
+        var startup=new WindowsStartup(Application.ExecutablePath);
+        var startAtLogin=new ToolStripMenuItem("윈도우 시작 시 자동 시작");
+        menu.Items.Add(startAtLogin);
+        menu.Opening+=(_,_)=>{
+            try{startAtLogin.Checked=startup.IsEnabled();startAtLogin.Enabled=true;}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){startAtLogin.Enabled=false;}
+        };
+        startAtLogin.Click+=(_,_)=>{
+            try{startup.SetEnabled(!startAtLogin.Checked);startAtLogin.Checked=startup.IsEnabled();}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){
+                MessageBox.Show(this,"Windows 시작 설정을 변경하지 못했습니다. 현재 사용자의 시작 프로그램 권한을 확인하세요.","ORBIT");
+            }
+        };
         var mode=new ToolStripMenuItem("보기 모드");mode.DropDownItems.AddRange(new ToolStripItem[]{remainingMode,usedMode});menu.Items.Add(mode);
         menu.Items.Add(providerView);
         var monitors=new ToolStripMenuItem("작업표시줄 모니터");menu.Items.Add(monitors);

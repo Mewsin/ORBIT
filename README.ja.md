@@ -32,6 +32,8 @@ Codex、Claude Code、Antigravity の利用枠を Windows のタスクバーに�
 
 API が 429 で待機中の場合はウェブから利用状況を取得できます。**계정 로그인 → Claude 웹 계정 연결** で同じ Claude アカウントにログインしてください。ORBIT 専用のセッションを使い、通常のブラウザーから Cookie をコピーしません。
 
+設定の **윈도우 시작 시 자동 시작** を有効にすると、Windows ログイン時に ORBIT が起動します。初期設定はオフです。実行ファイルを移動した場合は新しい場所で再度有効にしてください。
+
 <details open>
 <summary><strong>ダッシュボードの表示例</strong></summary>
 

@@ -32,6 +32,8 @@ Left-click the taskbar strip to open the dashboard, or right-click and select **
 
 **Claude web fallback:** Use **계정 로그인 → Claude 웹 계정 연결** to sign in to the same Claude account in ORBIT's isolated web session. During an API rate-limit cooldown, ORBIT can read usage from that session without copying cookies from your browser.
 
+Enable **윈도우 시작 시 자동 시작** in Settings to start ORBIT when you sign in to Windows. It is off by default. After moving the executable, enable it again from the new location.
+
 <details open>
 <summary><strong>Dashboard preview</strong></summary>
 

@@ -32,6 +32,8 @@
 
 API 因 429 暂停时，ORBIT 可以读取网页用量。在 **계정 로그인 → Claude 웹 계정 연결** 中登录同一 Claude 账户。ORBIT 使用独立的网页会话，不会复制其他浏览器的 Cookie。
 
+在设置中启用 **윈도우 시작 시 자동 시작**，即可在当前用户登录 Windows 时自动启动 ORBIT。默认关闭。移动程序后，请从新位置重新启用。
+
 <details open>
 <summary><strong>仪表板预览</strong></summary>
 

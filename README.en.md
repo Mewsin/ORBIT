@@ -30,7 +30,7 @@ Warnings follow quota **remaining**, in either view: orange at ≤20%, orange-re
 
 Left-click the taskbar strip to open the dashboard, or right-click and select **새로고침** (Refresh) to refresh without opening it. Rate-limit cooldowns still apply.
 
-**Claude web usage:** Sign in through **계정 로그인 → Claude 웹 계정 연결**, then click **로그인 완료 · 사용량 가져오기** to fetch usage. ORBIT can show and refresh usage with the web session alone. If you also connect Claude Code, sign in to the same account in both so ORBIT can fall back to web usage when Claude Code usage is unavailable.
+**Codex and Claude web sign-in:** Choose a service under **계정 로그인 → 웹 로그인**, sign in inside ORBIT, and click **로그인 완료 · 사용량 가져오기**. Web sign-in works without a CLI connection. ORBIT prefers CLI usage if both sources are available. Use email in the embedded window or use CLI sign-in if you sign in with Google. Connect Antigravity through **계정 로그인 → CLI 로그인**.
 
 Enable **윈도우 시작 시 자동 시작** in Settings to start ORBIT when you sign in to Windows. It is off by default. After moving the executable, enable it again from the new location.
 

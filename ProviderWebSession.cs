@@ -5,15 +5,16 @@ using Microsoft.Web.WebView2.WinForms;
 namespace Orbit;
 
 /// <summary>
-/// Reads Claude usage through a user-owned, isolated WebView2 profile. Authentication is
+/// Reads usage through a user-owned, isolated WebView2 profile. Authentication is
 /// performed only in the window opened by <see cref="Connect"/>.
 /// </summary>
-internal sealed class ClaudeWebSession : IDisposable
+internal sealed class ProviderWebSession : IDisposable
 {
     private const int MaximumResponseBytes = 1024 * 1024;
-    private static readonly Uri UsagePage = new("https://claude.ai/settings/usage");
-    private readonly string userDataFolder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OrbitWidget", "ClaudeWeb");
+    private readonly int provider;
+    private readonly string name;
+    private readonly Uri usagePage;
+    private readonly string userDataFolder;
     private Form? host;
     private WebView2? browser;
     private Task<Meter>? activeRead;
@@ -21,6 +22,20 @@ internal sealed class ClaudeWebSession : IDisposable
     private Action? startRead;
     private DateTimeOffset? webRetryAt;
     private bool disposed;
+    private bool googleNoticeShown;
+
+    internal ProviderWebSession(int provider, string? profileFolder = null)
+    {
+        this.provider = provider;
+        (name, usagePage) = provider switch
+        {
+            0 => ("Codex", new Uri("https://chatgpt.com/codex/settings/usage")),
+            1 => ("Claude", new Uri("https://claude.ai/settings/usage")),
+            _ => throw new ArgumentOutOfRangeException(nameof(provider))
+        };
+        userDataFolder = profileFolder ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OrbitWidget", name + "Web");
+    }
 
     internal bool IsEnabled => File.Exists(Path.Combine(userDataFolder, "orbit-enabled"));
     internal bool IsLoginWindowOpen => host is { Visible: true, ShowInTaskbar: true };
@@ -30,11 +45,12 @@ internal sealed class ClaudeWebSession : IDisposable
     {
         ThrowIfDisposed();
         RequireUiThread();
+        googleNoticeShown = false;
         Directory.CreateDirectory(userDataFolder);
         File.WriteAllText(Path.Combine(userDataFolder,"orbit-enabled"),"1");
         EnsureBrowser(visible: true, owner);
         if (browser!.CoreWebView2 is not null && activeRead is null)
-            browser.CoreWebView2.Navigate(UsagePage.AbsoluteUri);
+            browser.CoreWebView2.Navigate(usagePage.AbsoluteUri);
         host!.Show();
         host.Activate();
     }
@@ -56,7 +72,7 @@ internal sealed class ClaudeWebSession : IDisposable
         }
         catch
         {
-            return Task.FromResult(Unavailable("Claude 웹 브라우저를 초기화할 수 없습니다."));
+            return Task.FromResult(InitializationFailed());
         }
         activeRead = ReadUsagePageAsync(browser!);
         return activeRead;
@@ -80,7 +96,7 @@ internal sealed class ClaudeWebSession : IDisposable
         Directory.CreateDirectory(userDataFolder);
         host = new Form
         {
-            Text = "Orbit · Claude 로그인",
+            Text = $"ORBIT · {name} 웹 로그인",
             StartPosition = FormStartPosition.CenterParent,
             Size = new Size(1050, 760),
             MinimizeBox = true,
@@ -117,14 +133,25 @@ internal sealed class ClaudeWebSession : IDisposable
         {
             if (!eventArgs.IsSuccess || browser is null)
             {
-                readCompletion?.TrySetResult(Unavailable("Claude 웹 브라우저를 초기화할 수 없습니다."));
+                readCompletion?.TrySetResult(InitializationFailed());
                 return;
             }
-            browser.CoreWebView2.WebResourceResponseReceived += OnWebResourceResponseReceived;
+            var core = browser.CoreWebView2;
+            core.WebResourceResponseReceived += OnWebResourceResponseReceived;
+            core.Settings.IsWebMessageEnabled = false;
+            core.NavigationStarting += (_, args) =>
+            {
+                if (!AllowNavigation(args.Uri)) args.Cancel = true;
+            };
+            core.NewWindowRequested += (_, args) =>
+            {
+                args.Handled = true;
+                if (AllowNavigation(args.Uri)) core.Navigate(args.Uri);
+            };
             if (startRead is { } start)
                 start();
             else if (IsLoginWindowOpen)
-                browser.CoreWebView2.Navigate(UsagePage.AbsoluteUri);
+                core.Navigate(usagePage.AbsoluteUri);
         };
         _ = InitializeAsync();
 
@@ -137,9 +164,32 @@ internal sealed class ClaudeWebSession : IDisposable
             }
             catch
             {
-                readCompletion?.TrySetResult(Unavailable("Claude 웹 브라우저를 초기화할 수 없습니다."));
+                var failure = InitializationFailed();
+                readCompletion?.TrySetResult(failure);
+                if (IsLoginWindowOpen && !disposed)
+                    MessageBox.Show(host, failure.Detail, $"ORBIT · {name}", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ResetBrowser();
             }
         }
+    }
+
+    private bool AllowNavigation(string address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            return false;
+        if (!uri.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        const string detail = "Google 계정 로그인은 이 창에서 사용할 수 없습니다. 이메일로 로그인하거나 CLI 로그인으로 연결하세요.";
+        readCompletion?.TrySetResult(Unavailable(detail));
+        if (IsLoginWindowOpen && !googleNoticeShown)
+        {
+            googleNoticeShown = true;
+            // Leave the account selection page available for a different sign-in method.
+            host!.BeginInvoke((Action)(() => MessageBox.Show(host, detail, "ORBIT · 웹 로그인",
+                MessageBoxButtons.OK, MessageBoxIcon.Information)));
+        }
+        return false;
     }
 
     private void FinishLogin()
@@ -159,14 +209,16 @@ internal sealed class ClaudeWebSession : IDisposable
         {
             if (!eventArgs.IsSuccess)
                 navigationFailed = true;
-            else if (!IsClaudeTopLevelOrigin(webView.CoreWebView2.Source) || new Uri(webView.CoreWebView2.Source).AbsolutePath.StartsWith("/login",StringComparison.OrdinalIgnoreCase))
+            else if (!IsUsageOrigin(webView.CoreWebView2.Source) ||
+                     new Uri(webView.CoreWebView2.Source).AbsolutePath.StartsWith("/login",StringComparison.OrdinalIgnoreCase) ||
+                     new Uri(webView.CoreWebView2.Source).AbsolutePath.StartsWith("/auth/login",StringComparison.OrdinalIgnoreCase))
                 completion.TrySetResult(LoginRequired());
         }
 
         void StartNavigation()
         {
             webView.CoreWebView2.NavigationCompleted += NavigationCompleted;
-            webView.CoreWebView2.Navigate(UsagePage.AbsoluteUri);
+            webView.CoreWebView2.Navigate(usagePage.AbsoluteUri);
         }
 
         startRead = StartNavigation;
@@ -179,8 +231,9 @@ internal sealed class ClaudeWebSession : IDisposable
         {
             var winner = await Task.WhenAny(completion.Task, Task.Delay(TimeSpan.FromSeconds(15)));
             if (winner != completion.Task)
-                completion.TrySetResult(navigationFailed ? Unavailable("Claude 사용량 페이지를 열 수 없습니다.") : Unavailable("Claude 사용량 응답 시간이 초과되었습니다."));
-            if(webView.CoreWebView2 is { } core)core.NavigationCompleted -= NavigationCompleted;
+                completion.TrySetResult(Unavailable(navigationFailed ? $"{name} 사용량 페이지를 열 수 없습니다." :
+                    $"{name} 사용량 응답 시간이 초과되었습니다."));
+            if(!webView.IsDisposed && webView.CoreWebView2 is { } core)core.NavigationCompleted -= NavigationCompleted;
             try { await completion.Task; }
             finally
             {
@@ -194,8 +247,8 @@ internal sealed class ClaudeWebSession : IDisposable
 
     private async void OnWebResourceResponseReceived(object? sender, CoreWebView2WebResourceResponseReceivedEventArgs eventArgs)
     {
-        if (readCompletion is not { } completion || browser?.CoreWebView2 is null || !IsClaudeTopLevelOrigin(browser.CoreWebView2.Source) ||
-            !IsUsageRequest(eventArgs.Request.Uri))
+        if (readCompletion is not { Task.IsCompleted: false } completion || browser?.CoreWebView2 is null ||
+            !IsUsageOrigin(browser.CoreWebView2.Source) || !IsUsageRequest(provider, eventArgs.Request.Uri))
             return;
 
         try
@@ -203,29 +256,24 @@ internal sealed class ClaudeWebSession : IDisposable
             var response = eventArgs.Response;
             if (response.StatusCode == 429)
             {
-                var retryAt = ReadRetryAfter(response.Headers);
-                if (retryAt is not null)
-                {
-                    webRetryAt = retryAt;
-                    Complete(WebCooldown(retryAt.Value));
-                }
-                else
-                    Complete(Unavailable("Claude 웹 사용량 조회가 요청 한도에 도달했습니다 (HTTP 429)."));
+                var retryAt = ReadRetryAfter(response.Headers) ?? DateTimeOffset.UtcNow.AddMinutes(5);
+                webRetryAt = retryAt;
+                Complete(WebCooldown(retryAt));
                 return;
             }
-            if (response.StatusCode is 401 or 403)
+            if (response.StatusCode == 401)
             {
                 Complete(LoginRequired());
                 return;
             }
             if (response.StatusCode != 200)
             {
-                Complete(Unavailable($"Claude 웹 사용량 조회 실패 (HTTP {response.StatusCode})."));
+                Complete(Unavailable($"{name} 웹 사용량 조회 실패 (HTTP {response.StatusCode})."));
                 return;
             }
             if (TryContentLength(response.Headers) is > MaximumResponseBytes)
             {
-                Complete(Unavailable("Claude 웹 사용량 응답이 허용 크기를 초과했습니다."));
+                Complete(Unavailable($"{name} 웹 사용량 응답이 허용 크기를 초과했습니다."));
                 return;
             }
 
@@ -240,19 +288,21 @@ internal sealed class ClaudeWebSession : IDisposable
                     break;
                 if (read > remaining)
                 {
-                    Complete(Unavailable("Claude 웹 사용량 응답이 허용 크기를 초과했습니다."));
+                    Complete(Unavailable($"{name} 웹 사용량 응답이 허용 크기를 초과했습니다."));
                     return;
                 }
                 await memory.WriteAsync(buffer.AsMemory(0, read));
                 remaining -= read;
             }
 
-            var meter = ClaudeAccountUsage.Parse(System.Text.Encoding.UTF8.GetString(memory.GetBuffer(), 0, (int)memory.Length));
-            Complete(meter is null?Unavailable("Claude 웹 사용량 응답을 해석할 수 없습니다."):meter with {SignedIn=true,Detail="Claude 웹 계정 사용량"});
+            var json = System.Text.Encoding.UTF8.GetString(memory.GetBuffer(), 0, (int)memory.Length);
+            var meter = provider == 0 ? CodexSource.ParseWeb(json) : ClaudeAccountUsage.Parse(json);
+            Complete(meter is null ? Unavailable($"{name} 웹 사용량 응답을 해석할 수 없습니다.") :
+                meter with { SignedIn = true, Detail = $"{name} 웹 계정 사용량" });
         }
         catch
         {
-            Complete(Unavailable("Claude 웹 사용량 응답을 읽을 수 없습니다."));
+            Complete(Unavailable($"{name} 웹 사용량 응답을 읽을 수 없습니다."));
         }
 
         void Complete(Meter meter)
@@ -261,15 +311,26 @@ internal sealed class ClaudeWebSession : IDisposable
         }
     }
 
-    private static bool IsUsageRequest(string requestUri) =>
-        Uri.TryCreate(requestUri, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
-        uri.Host.Equals("claude.ai", StringComparison.OrdinalIgnoreCase) &&
-        uri.Segments.Length == 5 && uri.Segments[1] == "api/" && uri.Segments[2] == "organizations/" &&
-        Guid.TryParse(uri.Segments[3].TrimEnd('/'), out _) && uri.Segments[4] == "usage";
+    internal static bool IsUsageRequest(int provider, string requestUri)
+    {
+        if (!Uri.TryCreate(requestUri, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            !uri.IsDefaultPort)
+            return false;
 
-    private static bool IsClaudeTopLevelOrigin(string source) =>
+        return provider switch
+        {
+            0 => uri.Host.Equals("chatgpt.com", StringComparison.OrdinalIgnoreCase) &&
+                uri.AbsolutePath == "/backend-api/wham/usage",
+            1 => uri.Host.Equals("claude.ai", StringComparison.OrdinalIgnoreCase) &&
+                uri.Segments.Length == 5 && uri.Segments[1] == "api/" && uri.Segments[2] == "organizations/" &&
+                Guid.TryParse(uri.Segments[3].TrimEnd('/'), out _) && uri.Segments[4] == "usage",
+            _ => false
+        };
+    }
+
+    private bool IsUsageOrigin(string source) =>
         Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
-        uri.Host.Equals("claude.ai", StringComparison.OrdinalIgnoreCase) && uri.IsDefaultPort;
+        uri.Host.Equals(usagePage.Host, StringComparison.OrdinalIgnoreCase) && uri.IsDefaultPort;
 
     private static int? TryContentLength(CoreWebView2HttpResponseHeaders headers) =>
         headers.Contains("Content-Length") && int.TryParse(headers.GetHeader("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var length) && length >= 0 ? length : null;
@@ -282,31 +343,39 @@ internal sealed class ClaudeWebSession : IDisposable
         return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var retryAt) && retryAt > DateTimeOffset.UtcNow ? retryAt : null;
     }
 
-    private static Meter LoginRequired() => new("—", "Claude 로그인 필요", "Claude 사용량을 보려면 Claude 로그인 창에서 계정에 로그인하세요.", SignedIn: false);
-    private static Meter Unavailable(string detail) => new("—", "Claude 웹 사용량 조회 불가", detail);
-    private static Meter WebCooldown(DateTimeOffset retryAt) => new("—", "Claude 웹 사용량 대기", $"Claude 웹 조회 요청 한도에 도달했습니다. 다음 조회 가능 시간: {retryAt.LocalDateTime:yyyy년 M월 d일 HH:mm:ss}.", RetryAt: retryAt);
+    private Meter LoginRequired() => new("—", "웹 로그인 필요", $"{name} 웹 로그인 창에서 계정에 로그인하세요.", SignedIn: false);
+    private Meter Unavailable(string detail) => new("—", "웹 사용량 조회 불가", detail);
+    private Meter InitializationFailed() => Unavailable($"{name} 웹 브라우저를 초기화할 수 없습니다. 다른 ORBIT 창이 실행 중이면 종료한 뒤 다시 시도하세요.");
+    private Meter WebCooldown(DateTimeOffset retryAt) => new("—", "웹 사용량 대기", $"{name} 웹 조회 요청 한도에 도달했습니다. 다음 조회 가능 시간: {retryAt.LocalDateTime:yyyy년 M월 d일 HH:mm:ss}.", RetryAt: retryAt);
 
     public void Dispose()
     {
         if (disposed)
             return;
         disposed = true;
+        readCompletion?.TrySetCanceled();
+        ResetBrowser();
+    }
+
+    private void ResetBrowser()
+    {
         if (browser?.CoreWebView2 is not null)
             browser.CoreWebView2.WebResourceResponseReceived -= OnWebResourceResponseReceived;
-        host?.Close();
         browser?.Dispose();
         host?.Dispose();
+        browser = null;
+        host = null;
     }
 
     private void ThrowIfDisposed()
     {
         if (disposed)
-            throw new ObjectDisposedException(nameof(ClaudeWebSession));
+            throw new ObjectDisposedException(nameof(ProviderWebSession));
     }
 
     private static void RequireUiThread()
     {
         if (Application.MessageLoop && Application.OpenForms.Cast<Form>().FirstOrDefault()?.InvokeRequired == true)
-            throw new InvalidOperationException("ClaudeWebSession must be used from the UI thread.");
+            throw new InvalidOperationException("ProviderWebSession must be used from the UI thread.");
     }
 }

@@ -85,34 +85,73 @@ internal static class CodexSource
             AddLimitRows(rows, "codex", rateLimits);
         }
 
+        return BuildMeter(rows, "Codex ChatGPT 계정 실시간 사용량");
+    }
+
+    internal static Meter? ParseWeb(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var result = document.RootElement;
+            if (result.ValueKind != JsonValueKind.Object)
+                return null;
+
+            var rows = new List<QuotaRow>();
+            if (result.TryGetProperty("rate_limit", out var main))
+                AddLimitRows(rows, "Codex", main, web: true);
+            if (result.TryGetProperty("additional_rate_limits", out var extra) && extra.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var entry in extra.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("rate_limit", out var limit))
+                        continue;
+                    var label = ReadString(entry, "limit_name") ?? ReadString(entry, "metered_feature");
+                    if (!string.IsNullOrWhiteSpace(label))
+                        AddLimitRows(rows, label, limit, web: true);
+                }
+            }
+            return rows.Count == 0 ? null : BuildMeter(rows, "Codex 웹 계정 사용량");
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static Meter BuildMeter(List<QuotaRow> rows, string detail)
+    {
         if (rows.Count == 0)
             return Unavailable("Codex 사용량 정보 없음");
 
         var current = rows.FirstOrDefault(row => row.Percent is not null);
         return current?.Percent is { } percent
-            ? new Meter($"{percent:0.#}%", current.Label, "Codex ChatGPT 계정 실시간 사용량", percent, rows)
+            ? new Meter($"{percent:0.#}%", current.Label, detail, percent, rows)
             : new Meter("—", "사용률", "Codex ChatGPT 계정 사용 기간 만료", null, rows);
     }
 
-    private static void AddLimitRows(List<QuotaRow> rows, string limitId, JsonElement snapshot)
+    private static void AddLimitRows(List<QuotaRow> rows, string limitId, JsonElement snapshot, bool web = false)
     {
         if (snapshot.ValueKind != JsonValueKind.Object)
             return;
 
         var limitName = ReadString(snapshot, "limitName") ?? limitId;
-        AddWindow(rows, limitName, "primary", snapshot);
-        AddWindow(rows, limitName, "secondary", snapshot);
+        AddWindow(rows, limitName, "primary", snapshot, web);
+        AddWindow(rows, limitName, "secondary", snapshot, web);
     }
 
-    private static void AddWindow(List<QuotaRow> rows, string limitName, string windowName, JsonElement snapshot)
+    private static void AddWindow(List<QuotaRow> rows, string limitName, string windowName, JsonElement snapshot, bool web)
     {
-        if (!snapshot.TryGetProperty(windowName, out var window) || window.ValueKind != JsonValueKind.Object ||
-            !window.TryGetProperty("usedPercent", out var percentElement) || !percentElement.TryGetDouble(out var percent) ||
+        if (!snapshot.TryGetProperty(web ? windowName + "_window" : windowName, out var window) ||
+            window.ValueKind != JsonValueKind.Object ||
+            !window.TryGetProperty(web ? "used_percent" : "usedPercent", out var percentElement) ||
+            percentElement.ValueKind != JsonValueKind.Number || !percentElement.TryGetDouble(out var percent) ||
             !double.IsFinite(percent) || percent is < 0 or > 100)
             return;
 
-        var duration = ReadPositiveInt64(window, "windowDurationMins");
-        var reset = ReadUnixTimestamp(window, "resetsAt");
+        var duration = web ? ReadPositiveInt64(window, "limit_window_seconds") / 60 :
+            ReadPositiveInt64(window, "windowDurationMins");
+        var reset = ReadUnixTimestamp(window, web ? "reset_at" : "resetsAt");
         var label = $"{limitName} · {WindowLabel(windowName, duration)}";
         if (reset is { } resetAt && resetAt <= DateTimeOffset.UtcNow)
         {
@@ -171,11 +210,13 @@ internal static class CodexSource
         element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private static long? ReadPositiveInt64(JsonElement element, string property) =>
-        element.TryGetProperty(property, out var value) && value.TryGetInt64(out var number) && number > 0 ? number : null;
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt64(out var number) && number > 0 ? number : null;
 
     private static DateTimeOffset? ReadUnixTimestamp(JsonElement element, string property)
     {
-        if (!element.TryGetProperty(property, out var value) || !value.TryGetInt64(out var seconds))
+        if (!element.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetInt64(out var seconds))
             return null;
         try { return DateTimeOffset.FromUnixTimeSeconds(seconds); }
         catch (ArgumentOutOfRangeException) { return null; }

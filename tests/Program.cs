@@ -124,17 +124,29 @@ internal static class Checks
 
         form.SetProviderVisible(1,true);
         var webOnly=new Meter("28%","주간","Claude 웹 계정 사용량",28,[new("주간",28,"")],SignedIn:true);
-        form.ApplyClaudeWebReading(webOnly);
+        form.ApplyWebReading(1,webOnly);
         Check(form.Text.Contains("Claude") && cards[1].Data.Percent==28,"web login alone adds the Claude card");
         form.ApplyReading(1,unknown,false);
         Check(form.Text.Contains("Claude") && cards[1].Data.Percent==28,"missing Claude CLI login preserves web usage");
-        form.ApplyClaudeWebReading(unknown);
+        form.ApplyWebReading(1,unknown);
         Check(form.Text.Contains("Claude") && cards[1].Data.Percent is null,"web outage preserves the card without stale usage");
-        form.ApplyClaudeWebReading(unknown with { SignedIn=false });
+        form.ApplyWebReading(1,unknown with { SignedIn=false });
         Check(!form.Text.Contains("Claude"),"confirmed web logout hides a web-only Claude card");
         form.ApplyReading(1,new Meter("42%","주간","Claude Code",42),true);
-        form.ApplyClaudeWebReading(unknown with { SignedIn=false });
+        form.ApplyWebReading(1,unknown with { SignedIn=false });
         Check(form.Text.Contains("Claude") && cards[1].Data.Percent==42,"web logout preserves local Claude Code usage");
+
+        using var browserProfile = new TemporaryProfile();
+        using var browserForm = new Dashboard(browserProfile.File);
+        browserForm.ApplyReading(0,unknown,false);
+        browserForm.ApplyWebReading(0,webOnly with {Detail="Codex 웹 계정 사용량"});
+        Check(browserForm.Text.Contains("Codex") && browserForm.Text.Contains("28%"),"Codex appears with web login alone");
+        browserForm.ApplyReading(0,new Meter("19%","사용률","CLI",19),true);
+        Check(browserForm.Text.Contains("19%"),"Codex displays the available CLI usage");
+        browserForm.ApplyReading(0,unknown,false);
+        Check(browserForm.Text.Contains("28%"),"Codex falls back to web usage after CLI logout");
+        browserForm.ApplyWebReading(0,unknown with {SignedIn=false});
+        Check(!browserForm.Text.Contains("Codex"),"Codex hides when both sources disconnect");
 
         using var card = new MeterCard(2);
         card.UpdateData(agy!);

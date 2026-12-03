@@ -1,0 +1,2 @@
+# BundleCodex.ps1 verifies the exact bytes of the upstream license.
+/NOTICE text eol=lf

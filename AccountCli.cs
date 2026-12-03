@@ -10,6 +10,13 @@ internal static class AccountCli
         string name=new[]{"codex.exe","claude.exe","agy.exe"}[provider];
         string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if(provider==2 && Environment.GetEnvironmentVariable("ANTIGRAVITY_CLI_PATH") is string configured && Path.IsPathFullyQualified(configured) && Path.GetFileName(configured).Equals(name,StringComparison.OrdinalIgnoreCase) && File.Exists(configured))return configured;
+        if (provider == 0 && RuntimeInformation.OSArchitecture == Architecture.X64)
+        {
+            // Keep the Codex login and usage client on the version shipped with ORBIT.
+            string bundled = Path.Combine(AppContext.BaseDirectory, "tools", "codex", name);
+            if (File.Exists(bundled)) return bundled;
+        }
+
         string arch=RuntimeInformation.OSArchitecture==Architecture.Arm64?"arm64":"x64";
         string triple=arch=="arm64"?"aarch64-pc-windows-msvc":"x86_64-pc-windows-msvc";
         foreach(string dir in new[]{Path.Combine(home,".local","bin"),Path.Combine(local,"agy","bin")}.Concat((Environment.GetEnvironmentVariable("PATH")??"").Split(';').Select(p=>p.Trim().Trim('"')).Where(Path.IsPathFullyQualified)))
@@ -18,11 +25,6 @@ internal static class AccountCli
             if(provider!=0)continue;
             foreach(string prefix in new[]{Path.Combine(dir,"node_modules","@openai","codex","node_modules","@openai"),Path.Combine(dir,"node_modules","@openai")})
                 foreach(string sub in new[]{"bin","codex"}){var nested=Path.Combine(prefix,"codex-win32-"+arch,"vendor",triple,sub,name);if(File.Exists(nested))return nested;}
-        }
-        if(provider==0 && RuntimeInformation.OSArchitecture==Architecture.X64)
-        {
-            string bundled=Path.Combine(AppContext.BaseDirectory,"tools","codex","codex.exe");
-            if(File.Exists(bundled))return bundled;
         }
         return null;
     }

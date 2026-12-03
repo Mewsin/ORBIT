@@ -30,7 +30,7 @@ Warnings follow quota **remaining**, in either view: orange at ≤20%, orange-re
 
 Left-click the taskbar strip to open the dashboard, or right-click and select **새로고침** (Refresh) to refresh without opening it. Rate-limit cooldowns still apply.
 
-**Claude web fallback:** Use **계정 로그인 → Claude 웹 계정 연결** to sign in to the same Claude account in ORBIT's isolated web session. During an API rate-limit cooldown, ORBIT can read usage from that session without copying cookies from your browser.
+**Claude web usage:** Sign in through **계정 로그인 → Claude 웹 계정 연결**, then click **로그인 완료 · 사용량 가져오기** to fetch usage. ORBIT can show and refresh usage with the web session alone. If you also connect Claude Code, sign in to the same account in both so ORBIT can fall back to web usage when Claude Code usage is unavailable.
 
 Enable **윈도우 시작 시 자동 시작** in Settings to start ORBIT when you sign in to Windows. It is off by default. After moving the executable, enable it again from the new location.
 

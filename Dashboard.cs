@@ -30,12 +30,14 @@ internal sealed class Dashboard : Form
     private readonly FileSystemWatcher claudeLiveWatcher;
     private readonly ClaudeWebSession claudeWeb=new();
     private ProviderSchedule claudeWebSchedule=new(3);
+    private bool claudeWebConnected;
+    private Meter? claudeCliReading;
     private bool remaining;
     private StripStyle? appearance;
     private sealed record Pref(bool Pin, bool Auto, int X, int Y, string? AgyPath = null, bool Taskbar = true, int Connected=0,
         int CodexInterval=1, int ClaudeInterval=3, int AgyInterval=1, DateTimeOffset? CodexRetryAt=null,
         DateTimeOffset? ClaudeRetryAt=null, DateTimeOffset? AgyRetryAt=null,bool Remaining=false,int SelectedProviders=7,string? MonitorDevice=null,
-        StripStyle? Appearance=null,DateTimeOffset? ClaudeWebRetryAt=null);
+        StripStyle? Appearance=null,DateTimeOffset? ClaudeWebRetryAt=null,bool ClaudeWebConnected=false);
     private ProviderSchedule[] schedules =
     [
         new ProviderSchedule(1), new ProviderSchedule(3), new ProviderSchedule(1)
@@ -59,12 +61,11 @@ internal sealed class Dashboard : Form
         for(int i=0;i<3;i++){int id=i;var item=new ToolStripMenuItem(Studio.Names[id]+" · 확인 중");accounts.Items.Add(item);item.Click+=async (_,_)=>{item.Enabled=false;try{await Login(id);}finally{if(!IsDisposed)item.Enabled=true;}};}
         accounts.Items.Add(new ToolStripSeparator());
         accounts.Items.Add(claudeWebAccount);
-        claudeWebAccount.Click+=async (_,_)=>{
-            claudeWebAccount.Enabled=false;
-            try { claudeWeb.Connect(this); await ReadClaudeWeb(DateTimeOffset.UtcNow,true); }
+        claudeWebAccount.Click+=(_,_)=>{
+            try { claudeWeb.Connect(this); UpdateClaudeWebStatus("로그인 후 사용량 가져오기"); }
             catch(Exception) { UpdateClaudeWebStatus("오류"); }
-            finally { if(!IsDisposed)claudeWebAccount.Enabled=true; }
         };
+        claudeWeb.LoginFinished+=async ()=>await ReadClaudeWeb(DateTimeOffset.UtcNow,true);
         tips.SetToolTip(refresh,"지금 다시 읽기 (F5)");
         menu.Renderer=new ToolStripProfessionalRenderer(new Studio.MenuPalette()){RoundedEdges=false};
         menu.ForeColor=Studio.Ink;
@@ -108,7 +109,8 @@ internal sealed class Dashboard : Form
         accounts.Renderer=menu.Renderer;accounts.ForeColor=Studio.Ink;
         menu.Items.Add("트레이로 숨기기",null,(_,_)=>Hide()); menu.Items.Add("종료",null,(_,_)=>{exitRequested=true;Close();});
         tray=new NotifyIcon { Icon=Icon,Text="Orbit · AI 사용량",ContextMenuStrip=menu,Visible=true }; tray.DoubleClick+=(_,_)=>Restore();
-        try { var p=JsonSerializer.Deserialize<Pref>(File.ReadAllText(Config)); if(p!=null){strip.SelectMonitor(p.MonitorDevice);selectedProviders=p.SelectedProviders&7;remaining=p.Remaining;connected=p.Connected&7;schedules=[new ProviderSchedule(p.CodexInterval,p.CodexRetryAt),new ProviderSchedule(p.ClaudeInterval,p.ClaudeRetryAt),new ProviderSchedule(p.AgyInterval,p.AgyRetryAt)];claudeWebSchedule=new ProviderSchedule(p.ClaudeInterval,p.ClaudeWebRetryAt);appearance=p.Appearance; if(appearance is { } style){strip.ApplyStyle(style);appearance=strip.Style;}taskbar.Checked=p.Taskbar;agyPath=p.AgyPath;if(agyPath!=null)Environment.SetEnvironmentVariable("ANTIGRAVITY_CLI_PATH",agyPath);TopMost=pin.Checked=p.Pin;auto.Checked=p.Auto;if(Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Rectangle(p.X,p.Y,120,80)))){StartPosition=FormStartPosition.Manual;Location=new Point(p.X,p.Y);}}}catch(Exception) when(true){}
+        try { var p=JsonSerializer.Deserialize<Pref>(File.ReadAllText(Config)); if(p!=null){strip.SelectMonitor(p.MonitorDevice);selectedProviders=p.SelectedProviders&7;remaining=p.Remaining;connected=p.Connected&7;schedules=[new ProviderSchedule(p.CodexInterval,p.CodexRetryAt),new ProviderSchedule(p.ClaudeInterval,p.ClaudeRetryAt),new ProviderSchedule(p.AgyInterval,p.AgyRetryAt)];claudeWebSchedule=new ProviderSchedule(p.ClaudeInterval,p.ClaudeWebRetryAt);claudeWebConnected=p.ClaudeWebConnected&&claudeWeb.IsEnabled;appearance=p.Appearance; if(appearance is { } style){strip.ApplyStyle(style);appearance=strip.Style;}taskbar.Checked=p.Taskbar;agyPath=p.AgyPath;if(agyPath!=null)Environment.SetEnvironmentVariable("ANTIGRAVITY_CLI_PATH",agyPath);TopMost=pin.Checked=p.Pin;auto.Checked=p.Auto;if(Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Rectangle(p.X,p.Y,120,80)))){StartPosition=FormStartPosition.Manual;Location=new Point(p.X,p.Y);}}}catch(Exception) when(true){}
+        if(claudeWebConnected)UpdateClaudeWebStatus("연결됨");
         for(int i=0;i<cards.Length;i++){
             int id=i;var choice=new ToolStripMenuItem(Studio.Names[i]){CheckOnClick=true,Checked=(selectedProviders&(1<<i))!=0};
             providerView.DropDownItems.Add(choice);
@@ -231,7 +233,8 @@ internal sealed class Dashboard : Form
         }
         catch(Exception e) when(e is System.ComponentModel.Win32Exception or FileNotFoundException){if(!IsDisposed)MessageBox.Show(this,$"{Studio.Names[id]} 공식 CLI를 실행할 수 없습니다. 설치 상태를 확인하세요.");}
     }
-    private bool IsDisplayed(int id)=>(connected&selectedProviders&(1<<id))!=0;
+    private bool IsDisplayed(int id)=>(selectedProviders&(1<<id))!=0 &&
+        ((connected&(1<<id))!=0 || (id==1 && claudeWebConnected));
     internal void SetProviderVisible(int id,bool visible){
         if(visible)selectedProviders|=1<<id;else selectedProviders&=~(1<<id);
         ((ToolStripMenuItem)providerView.DropDownItems[id]).Checked=visible;
@@ -268,7 +271,7 @@ internal sealed class Dashboard : Form
             Add($"{name} · {s.Bounds.Width}×{s.Bounds.Height}"+(s.Primary?" · 주 모니터":"")+(s.DeviceName==target.DeviceName?" · 표시 위치":""),s.DeviceName);
         }
     }
-    private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Config)!);var loc=WindowState==FormWindowState.Normal?Location:RestoreBounds.Location;File.WriteAllText(Config,JsonSerializer.Serialize(new Pref(pin.Checked,auto.Checked,loc.X,loc.Y,agyPath,taskbar.Checked,connected,schedules[0].IntervalMinutes,schedules[1].IntervalMinutes,schedules[2].IntervalMinutes,schedules[0].RetryAt,schedules[1].RetryAt,schedules[2].RetryAt,remaining,selectedProviders,strip.PreferredMonitor,appearance,claudeWebSchedule.RetryAt)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}}
+    private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(Config)!);var loc=WindowState==FormWindowState.Normal?Location:RestoreBounds.Location;File.WriteAllText(Config,JsonSerializer.Serialize(new Pref(pin.Checked,auto.Checked,loc.X,loc.Y,agyPath,taskbar.Checked,connected,schedules[0].IntervalMinutes,schedules[1].IntervalMinutes,schedules[2].IntervalMinutes,schedules[0].RetryAt,schedules[1].RetryAt,schedules[2].RetryAt,remaining,selectedProviders,strip.PreferredMonitor,appearance,claudeWebSchedule.RetryAt,claudeWebConnected)));}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}}
     internal void SetViewMode(bool showRemaining){
         remaining=showRemaining;remainingMode.Checked=remaining;usedMode.Checked=!remaining;
         for(int i=0;i<cards.Length;i++)if(readings[i] is Meter m)DisplayReading(i,m);
@@ -285,15 +288,16 @@ internal sealed class Dashboard : Form
     }
     private void UpdateClaudeWebStatus(string status)
     {
+        claudeWebAccount.Checked=claudeWebConnected;
         claudeWebAccount.Text="Claude 웹 계정 연결 · "+status;
     }
     private async Task ReadClaudeWeb(DateTimeOffset now, bool bypassInterval)
     {
+        if(IsDisposed || Disposing || !claudeWeb.IsEnabled || claudeWeb.IsLoginWindowOpen)return;
         if(!claudeWebSchedule.TryStart(now,bypassInterval))
         {
             if(claudeWebSchedule.RetryAt is { } retryAt&&now<retryAt){
-                UpdateClaudeWebStatus("대기 중");
-                ApplyReading(1,new Meter("—","웹 조회 대기",$"다음 웹 조회 가능 시간: {retryAt.LocalDateTime:HH:mm:ss}"),null);
+                ApplyClaudeWebReading(new Meter("—","웹 조회 대기",$"다음 웹 조회 가능 시간: {retryAt.LocalDateTime:HH:mm:ss}",RetryAt:retryAt));
             }
             return;
         }
@@ -302,21 +306,39 @@ internal sealed class Dashboard : Form
             UpdateClaudeWebStatus("확인 중");
             var meter=await claudeWeb.ReadAsync();
             claudeWebSchedule.Complete(DateTimeOffset.UtcNow,meter.RetryAt);
-            UpdateClaudeWebStatus(meter.SignedIn switch { true=>"연결됨", false=>"로그인 필요", _=>meter.RetryAt is not null?"대기 중":"오류" });
-            // Web and OAuth can represent different user-selected accounts: replace, never combine, rows.
-            ApplyReading(1,meter,null);
-            Save();
+            if(IsDisposed || Disposing)return;
+            ApplyClaudeWebReading(meter);
+            updated=$"마지막 조회  {DateTime.Now:HH:mm:ss}";
+            Invalidate();
         }
         catch(Exception)
         {
             claudeWebSchedule.Complete(DateTimeOffset.UtcNow,null);
-            UpdateClaudeWebStatus("오류");
+            if(!IsDisposed && !Disposing)
+                ApplyClaudeWebReading(new Meter("—","웹 조회 실패","Claude 웹 사용량을 읽을 수 없습니다."));
         }
         finally
         {
             if(claudeWebSchedule.IsRefreshing)claudeWebSchedule.Cancel();
         }
     }
+    internal void ApplyClaudeWebReading(Meter meter)
+    {
+        if(meter.SignedIn is bool signedIn)claudeWebConnected=signedIn;
+        UpdateClaudeWebStatus(meter.SignedIn switch
+        {
+            true=>"연결됨",
+            false=>"로그인 필요",
+            _=>meter.RetryAt is not null?"대기 중":"오류"
+        });
+        // Keep a usable local reading if the web lookup fails.
+        var display=meter.SignedIn!=true && (connected&2)!=0 && claudeCliReading is { } local &&
+            (meter.SignedIn==false || HasUsage(local)) ? local : meter;
+        SetReading(1,display);
+        Save();
+    }
+    private static bool HasUsage(Meter meter) => meter.Rows is { Count: > 0 } || meter.Percent is not null;
+
     private async Task LoadMeters(bool bypassInterval=false, int? only=null)
     {
         if(IsDisposed || Disposing)return;
@@ -329,23 +351,21 @@ internal sealed class Dashboard : Form
                 else await ReadClaudeWeb(now,bypassInterval);
                 return;
             }
-            if(!schedules[i].TryStart(now,bypassInterval))return;
+            if(!schedules[i].TryStart(now,bypassInterval))
+            {
+                if(i==1 && !schedules[i].IsRefreshing && (claudeCliReading is null || !HasUsage(claudeCliReading)))
+                    await ReadClaudeWeb(now,bypassInterval);
+                return;
+            }
             try
             {
                 Meter m;try{m=await Task.Run(source);}catch(Exception){m=new("—","조회 실패","사용 기록에 접근할 수 없습니다.");}
-                if(i==1 && m.RetryAt is not null)
-                {
-                    schedules[i].Complete(DateTimeOffset.UtcNow,m.RetryAt);
-                    Save();
-                    await ReadClaudeWeb(now,bypassInterval);
-                    return;
-                }
                 bool? signedIn=m.SignedIn??(m.Rows is {Count:>0}?true:null);
-                if(i==1 && signedIn==null)signedIn=await Task.Run(AccountCli.ClaudeLoginStatus);
-                if(!IsDisposed && !Disposing){
-                    ApplyReading(i,m,signedIn);}
+                if(i==1 && signedIn==null && m.RetryAt is null)signedIn=await Task.Run(AccountCli.ClaudeLoginStatus);
+                if(!IsDisposed && !Disposing)ApplyReading(i,m,signedIn);
                 schedules[i].Complete(DateTimeOffset.UtcNow,m.RetryAt);
                 Save();
+                if(i==1 && !HasUsage(m))await ReadClaudeWeb(DateTimeOffset.UtcNow,bypassInterval);
                 updated=$"마지막 조회  {DateTime.Now:HH:mm:ss}";
             }
             finally
@@ -355,7 +375,7 @@ internal sealed class Dashboard : Form
         });
         Invalidate();
         await Task.WhenAll(tasks);
-        if(!IsDisposed && !Disposing){if(connected==0)SizeLayout();Invalidate();}
+        if(!IsDisposed && !Disposing){if(connected==0 && !claudeWebConnected)SizeLayout();Invalidate();}
     }
     private void OnClaudeLiveChanged(object? sender, FileSystemEventArgs e)
     {
@@ -396,6 +416,15 @@ internal sealed class Dashboard : Form
         item.Text=Studio.Names[id]+" · "+(signedIn switch {true=>"로그인됨",false=>"로그인 필요",null=>"로그인 확인 불가"});
         item.ToolTipText=item.Checked?"클릭하면 다시 로그인합니다.":"클릭하면 공식 로그인 창을 엽니다.";
         if(signedIn==true && meter.Rows is not {Count:>0} && meter.Percent==null)meter=meter with{Unit="로그인됨 · 사용량 조회 불가"};
+        if(id==1)
+        {
+            claudeCliReading=meter;
+            if(claudeWebConnected && !HasUsage(meter))return;
+        }
+        SetReading(id,meter);
+    }
+    private void SetReading(int id,Meter meter)
+    {
         readings[id]=meter;DisplayReading(id,meter);UpdateSummary();SizeLayout();
     }
     private void ShowDetail(int i)

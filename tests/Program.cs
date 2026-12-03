@@ -122,6 +122,20 @@ internal static class Checks
         form.ApplyReading(1,unknown,false);form.ApplyReading(0,unknown,false);
         Check(!form.Text.Contains("Claude")&&!form.Text.Contains("Codex"),"confirmed logout removes providers");
 
+        form.SetProviderVisible(1,true);
+        var webOnly=new Meter("28%","주간","Claude 웹 계정 사용량",28,[new("주간",28,"")],SignedIn:true);
+        form.ApplyClaudeWebReading(webOnly);
+        Check(form.Text.Contains("Claude") && cards[1].Data.Percent==28,"web login alone adds the Claude card");
+        form.ApplyReading(1,unknown,false);
+        Check(form.Text.Contains("Claude") && cards[1].Data.Percent==28,"missing Claude CLI login preserves web usage");
+        form.ApplyClaudeWebReading(unknown);
+        Check(form.Text.Contains("Claude") && cards[1].Data.Percent is null,"web outage preserves the card without stale usage");
+        form.ApplyClaudeWebReading(unknown with { SignedIn=false });
+        Check(!form.Text.Contains("Claude"),"confirmed web logout hides a web-only Claude card");
+        form.ApplyReading(1,new Meter("42%","주간","Claude Code",42),true);
+        form.ApplyClaudeWebReading(unknown with { SignedIn=false });
+        Check(form.Text.Contains("Claude") && cards[1].Data.Percent==42,"web logout preserves local Claude Code usage");
+
         using var card = new MeterCard(2);
         card.UpdateData(agy!);
         foreach (var width in new[] { 428, 535, 642 })

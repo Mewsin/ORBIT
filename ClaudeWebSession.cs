@@ -22,6 +22,10 @@ internal sealed class ClaudeWebSession : IDisposable
     private DateTimeOffset? webRetryAt;
     private bool disposed;
 
+    internal bool IsEnabled => File.Exists(Path.Combine(userDataFolder, "orbit-enabled"));
+    internal bool IsLoginWindowOpen => host is { Visible: true, ShowInTaskbar: true };
+    internal event Action? LoginFinished;
+
     public void Connect(IWin32Window owner)
     {
         ThrowIfDisposed();
@@ -29,7 +33,7 @@ internal sealed class ClaudeWebSession : IDisposable
         Directory.CreateDirectory(userDataFolder);
         File.WriteAllText(Path.Combine(userDataFolder,"orbit-enabled"),"1");
         EnsureBrowser(visible: true, owner);
-        if (browser!.CoreWebView2 is not null)
+        if (browser!.CoreWebView2 is not null && activeRead is null)
             browser.CoreWebView2.Navigate(UsagePage.AbsoluteUri);
         host!.Show();
         host.Activate();
@@ -39,7 +43,7 @@ internal sealed class ClaudeWebSession : IDisposable
     {
         ThrowIfDisposed();
         RequireUiThread();
-        if(!File.Exists(Path.Combine(userDataFolder,"orbit-enabled")))return Task.FromResult(LoginRequired());
+        if (!IsEnabled) return Task.FromResult(LoginRequired());
         if (webRetryAt is { } retryAt && retryAt > DateTimeOffset.UtcNow)
             return Task.FromResult(WebCooldown(retryAt));
 
@@ -66,7 +70,8 @@ internal sealed class ClaudeWebSession : IDisposable
             {
                 host!.Opacity = 1;
                 host.ShowInTaskbar = true;
-                host!.Show(owner);
+                if (owner is Form ownerForm) host.Owner = ownerForm;
+                if (!host.Visible) host.Show();
                 host.Activate();
             }
             return;
@@ -86,11 +91,19 @@ internal sealed class ClaudeWebSession : IDisposable
             if (!disposed && eventArgs.CloseReason == CloseReason.UserClosing)
             {
                 eventArgs.Cancel = true;
-                host.Hide();
+                FinishLogin();
             }
         };
+        var finishLogin = new Button
+        {
+            Text = "로그인 완료 · 사용량 가져오기",
+            Dock = DockStyle.Bottom,
+            Height = 40
+        };
+        finishLogin.Click += (_, _) => FinishLogin();
         browser = new WebView2 { Dock = DockStyle.Fill };
         host.Controls.Add(browser);
+        host.Controls.Add(finishLogin);
         if (visible)
             host.Show(owner);
         else
@@ -108,10 +121,10 @@ internal sealed class ClaudeWebSession : IDisposable
                 return;
             }
             browser.CoreWebView2.WebResourceResponseReceived += OnWebResourceResponseReceived;
-            if (visible)
+            if (startRead is { } start)
+                start();
+            else if (IsLoginWindowOpen)
                 browser.CoreWebView2.Navigate(UsagePage.AbsoluteUri);
-            else
-                startRead?.Invoke();
         };
         _ = InitializeAsync();
 
@@ -127,6 +140,14 @@ internal sealed class ClaudeWebSession : IDisposable
                 readCompletion?.TrySetResult(Unavailable("Claude 웹 브라우저를 초기화할 수 없습니다."));
             }
         }
+    }
+
+    private void FinishLogin()
+    {
+        host!.Opacity = 0;
+        host.ShowInTaskbar = false;
+        host.Owner?.Activate();
+        LoginFinished?.Invoke();
     }
 
     private Task<Meter> ReadUsagePageAsync(WebView2 webView)
@@ -173,7 +194,7 @@ internal sealed class ClaudeWebSession : IDisposable
 
     private async void OnWebResourceResponseReceived(object? sender, CoreWebView2WebResourceResponseReceivedEventArgs eventArgs)
     {
-        if (activeRead is null || browser?.CoreWebView2 is null || !IsClaudeTopLevelOrigin(browser.CoreWebView2.Source) ||
+        if (readCompletion is not { } completion || browser?.CoreWebView2 is null || !IsClaudeTopLevelOrigin(browser.CoreWebView2.Source) ||
             !IsUsageRequest(eventArgs.Request.Uri))
             return;
 
@@ -236,7 +257,7 @@ internal sealed class ClaudeWebSession : IDisposable
 
         void Complete(Meter meter)
         {
-            readCompletion?.TrySetResult(meter);
+            completion.TrySetResult(meter);
         }
     }
 
